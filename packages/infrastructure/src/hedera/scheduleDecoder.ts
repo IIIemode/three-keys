@@ -4,7 +4,8 @@ import type { ScheduledSwapBody } from "@three-keys/domain";
 import { decodeFunctionData, encodeFunctionData, getAddress, parseAbi, toFunctionSelector } from "viem";
 
 const requireFromSdk = createRequire(createRequire(import.meta.url).resolve("@hiero-ledger/sdk"));
-const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: { SchedulableTransactionBody: { decode(bytes: Uint8Array): any } } };
+const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: { SchedulableTransactionBody: { decode(bytes: any): any } } };
+const { Reader } = requireFromSdk("protobufjs/minimal.js") as { Reader: { create(bytes: Uint8Array): { discardUnknown: boolean } } };
 
 export const routerAbi = parseAbi([
   "function swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline) payable returns (uint256[] amounts)",
@@ -17,6 +18,10 @@ function big(value: unknown): bigint {
 
 function bytesHex(bytes: Uint8Array | undefined): `0x${string}` {
   return `0x${Buffer.from(bytes ?? []).toString("hex")}`;
+}
+
+function hasUnknowns(value: any): boolean {
+  return Array.isArray(value?.$unknowns) && value.$unknowns.length > 0;
 }
 
 function entityId(id: any): string | null {
@@ -37,13 +42,17 @@ export function entityIdToLongZero(id: string): `0x${string}` {
 export function toScheduledSwapBody(schedule: MirrorSchedule): { body: ScheduledSwapBody } | { error: string } {
   if (schedule.expirationSec === null) return { error: "schedule expiration is missing" };
   try {
-    const raw = proto.SchedulableTransactionBody.decode(Buffer.from(schedule.transactionBodyBase64, "base64"));
+    const reader = Reader.create(Buffer.from(schedule.transactionBodyBase64, "base64"));
+    reader.discardUnknown = false;
+    const raw = proto.SchedulableTransactionBody.decode(reader);
+    if (hasUnknowns(raw)) return { error: "scheduled body has unknown fields" };
     if (raw.data !== "contractCall") return { error: "scheduled body is not contractCall" };
     if ((raw.maxCustomFees ?? []).length !== 0) return { error: "scheduled body has custom fees" };
     const call = raw.contractCall;
+    if (hasUnknowns(call)) return { error: "contract call has unknown fields" };
+    if (hasUnknowns(call?.contractID)) return { error: "contract id has unknown fields" };
     const contractId = entityId(call?.contractID);
     if (contractId === null) return { error: "contract id is missing" };
-    const explicitAddress = call.contractID?.evmAddress?.length ? bytesHex(call.contractID.evmAddress) : null;
     const data = bytesHex(call.functionParameters);
     let decoded: ReturnType<typeof decodeFunctionData>;
     try {
@@ -62,7 +71,7 @@ export function toScheduledSwapBody(schedule: MirrorSchedule): { body: Scheduled
       body: {
         scheduleId: schedule.scheduleId,
         payerAccountId: schedule.payerAccountId,
-        contractEvmAddress: (explicitAddress ?? entityIdToLongZero(contractId)).toLowerCase(),
+        contractEvmAddress: entityIdToLongZero(contractId).toLowerCase(),
         functionSelector: selector.toLowerCase(),
         path: path.map((address) => address.toLowerCase()),
         recipientEvmAddress: recipient.toLowerCase(),
