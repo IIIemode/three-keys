@@ -13,6 +13,7 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
   const fenced = /^```json\s*\n([\s\S]*?)\n```$/.exec(trimmed);
   const json = fenced ? fenced[1] : trimmed;
   if (json === undefined) return invalid("invalid json fence");
+  if (json.includes("\\u")) return invalid("unicode escapes are not allowed in a verdict");
   for (const key of ["vote", "confidence", "reasons"]) {
     if ((json.match(new RegExp(`"${key}"\\s*:`, "g")) ?? []).length > 1) return invalid(`duplicate ${key} key`);
   }

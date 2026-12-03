@@ -63,6 +63,8 @@ describe("evaluatePolicy", () => {
   it("fails closed on a malformed recipient address", () => { const i = validInput(); i.body.recipientEvmAddress = "not-an-address"; rehash(i); expectOnly(i, "RECIPIENT"); });
   it("fails closed on a malformed path address", () => { const i = validInput(); i.body.path[0] = "not-an-address"; rehash(i); expectOnly(i, "PATH"); });
   it("rejects a reversed path", () => { const i = validInput(); i.body.path.reverse(); rehash(i); expectOnly(i, "PATH"); });
+  it("rejects a three-hop path that starts with the allowed pair (length check)", () => { const i = validInput(); i.body.path = [config.whbarEvmAddress, config.tokenEvmAddress.USDC, address("f")]; rehash(i); expectOnly(i, "PATH"); });
+  it("accepts a maximum transaction fee exactly at the cap", () => { const i = validInput(); i.body.maxTransactionFeeTinybar = config.maxTxFeeTinybar; rehash(i); expect(evaluatePolicy(i).ok).toBe(true); });
   it("rejects a three-hop path ending in the requested token", () => { const i = validInput(); i.body.path = [config.whbarEvmAddress, address("f"), config.tokenEvmAddress.USDC]; rehash(i); expectOnly(i, "PATH"); });
   it("compares the envelope hash case-insensitively", () => { const i = validInput(); i.envelopeBodyHash = i.envelopeBodyHash.toUpperCase(); expect(evaluatePolicy(i).ok).toBe(true); });
   it("does not require a peg reading for SAUCE", () => { const i = validInput(); i.pitch.action.to = "SAUCE"; i.body.path[1] = config.tokenEvmAddress.SAUCE; i.quote = { ...i.quote!, to: "SAUCE" }; i.peg = null; rehash(i); expect(evaluatePolicy(i).ok).toBe(true); });
