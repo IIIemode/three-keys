@@ -1,4 +1,4 @@
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, unlink } from "node:fs/promises";
 import { checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type MirrorPort, type NameServicePort } from "@three-keys/application";
 import { parsePitch, validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
@@ -14,12 +14,25 @@ type AgentConfig = {
 
 export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; clock?: ClockPort; log: (message: string) => void };
 
+function longZeroAddress(accountId: string): string | null {
+  const match = /^0\.0\.([0-9]+)$/.exec(accountId);
+  if (match === null) return null;
+  return `0x${BigInt(match[1]!).toString(16).padStart(40, "0")}`;
+}
+
 /** Startup gate deliberately runs before lock, polling, LLM or private-key reads. */
-export async function startup(config: Pick<AgentConfig, "policy" | "parentEnsName" | "treasuryId">, deps: StartupDeps): Promise<{ ok: boolean; reason?: string }> {
+export async function startup(config: Pick<AgentConfig, "policy" | "parentEnsName" | "treasuryId" | "topics">, deps: StartupDeps): Promise<{ ok: boolean; reason?: string }> {
   const errors = validatePolicyConfig(config.policy);
   if (errors.length > 0) { deps.log(`invalid policy config: ${errors.join(", ")}`); return { ok: false, reason: "policy" }; }
+  const expectedTreasuryAddress = longZeroAddress(config.treasuryId);
+  if (config.treasuryId !== config.policy.treasuryAccountId || expectedTreasuryAddress === null || config.policy.treasuryEvmAddress.toLowerCase() !== expectedTreasuryAddress) {
+    deps.log("agent config treasury does not match policy"); return { ok: false, reason: "config" };
+  }
   const committee = await deps.names.readCommittee(config.parentEnsName);
   if (committee.treasuryAccountId !== config.treasuryId) { deps.log("ENS committee != Hedera treasury key"); return { ok: false, reason: "committee" }; }
+  if (committee.topics.proposals !== config.topics.proposals || committee.topics.verdicts !== config.topics.verdicts) {
+    deps.log("ENS topics != agent config topics"); return { ok: false, reason: "topics" };
+  }
   const key = await deps.mirror.accountKey(config.treasuryId);
   const checked = checkCommitteeMatchesTreasury(committee.members.map((member) => member.hederaPubkey), key);
   if (!checked.ok) { deps.log("ENS committee != Hedera treasury key"); return { ok: false, reason: "committee" }; }
@@ -44,12 +57,48 @@ function proposalFromMessage(base64: string): { pitch: Pitch; scheduleId: string
   } catch { return null; }
 }
 
-async function acquireLock(dataDir: string): Promise<void> {
-  const lock = await open(`${dataDir}/worker.lock`, "wx", 0o600).catch((error: unknown) => {
+export type LockProcess = { pid: number; kill(pid: number, signal: 0): void };
+
+function isDeadPid(pid: number, processControl: LockProcess): boolean {
+  try { processControl.kill(pid, 0); return false; }
+  catch (error: unknown) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+export async function acquireLock(dataDir: string, log: (message: string) => void, processControl: LockProcess = process): Promise<string> {
+  const path = `${dataDir}/worker.lock`;
+  try {
+    const existing = (await readFile(path, "utf8")).trim();
+    const pid = Number(existing);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !isDeadPid(pid, processControl)) throw new Error("agent worker lock already exists");
+    await unlink(path);
+    log(`stale agent worker lock from pid ${pid}; taking over`);
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as Error).message === "agent worker lock already exists") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as Error).message !== "agent worker lock already exists") throw error;
+  }
+  const lock = await open(path, "wx", 0o600).catch((error: unknown) => {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("agent worker lock already exists");
     throw error;
   });
-  await lock.close();
+  try {
+    await lock.writeFile(`${processControl.pid}\n`);
+    await lock.sync();
+  } finally {
+    await lock.close();
+  }
+  return path;
+}
+
+export async function releaseLock(path: string): Promise<void> {
+  try { await unlink(path); }
+  catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+}
+
+export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true): Promise<void> {
+  while (shouldContinue()) {
+    await runOnce();
+    if (shouldContinue()) await sleep(2_000);
+  }
 }
 
 async function poll(config: AgentConfig, deliberate: Deliberate, cursor: FileCursor): Promise<void> {
@@ -70,7 +119,12 @@ export async function runAgent(configPath: string, log: (message: string) => voi
   const names = new EnsNameService(config.ensRpcUrl);
   const gate = await startup(config, { names, mirror, log });
   if (!gate.ok) { process.exitCode = 1; return; }
-  await acquireLock(config.dataDir);
+  const lockPath = await acquireLock(config.dataDir, log);
+  const stop = (signal: NodeJS.Signals): void => {
+    void releaseLock(lockPath).then(() => process.exit(0)).catch(() => { log(`failed to remove worker lock on ${signal}`); process.exit(1); });
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
   const [persona, keyText] = await Promise.all([readFile(config.personaPath, "utf8"), readFile(config.keyPath, "utf8")]);
   const { client, key } = createTestnetAgentClient(config.feeAccountId, keyText);
   const deliberate = new Deliberate({
@@ -83,12 +137,14 @@ export async function runAgent(configPath: string, log: (message: string) => voi
     clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona,
   });
   const cursor = new FileCursor(`${config.dataDir}/proposal-cursor.json`);
-  await poll(config, deliberate, cursor);
-  setInterval(() => { void poll(config, deliberate, cursor).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); }, 2_000);
+  await pollLoop(
+    async () => { await poll(config, deliberate, cursor).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
+    (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  );
 }
 
 if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   const configPath = process.argv[2];
   if (configPath === undefined) { console.error("usage: agent <config.json>"); process.exitCode = 1; }
-  else void runAgent(configPath).catch((error: unknown) => { console.error(error instanceof Error ? error.message : "agent failed"); process.exitCode = 1; });
+  else void runAgent(configPath).catch(() => { console.error("agent failed"); process.exitCode = 1; });
 }
