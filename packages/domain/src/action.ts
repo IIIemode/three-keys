@@ -12,6 +12,9 @@ export type Pitch = {
   thesis: string;
 };
 
+/** Largest UTF-8 encoded thesis that keeps a worst-case request in one HCS chunk. */
+export const MAX_THESIS_UTF8_BYTES = 700;
+
 type ParseResult = Pitch | { error: string };
 
 function error(message: string): ParseResult {
@@ -49,6 +52,9 @@ export function parsePitch(raw: unknown): ParseResult {
   }
   if (typeof raw.thesis !== "string" || Array.from(raw.thesis).length < 1 || Array.from(raw.thesis).length > 500) {
     return error("thesis must contain 1-500 code points");
+  }
+  if (new TextEncoder().encode(JSON.stringify(raw.thesis)).byteLength > MAX_THESIS_UTF8_BYTES) {
+    return error(`thesis JSON must be at most ${MAX_THESIS_UTF8_BYTES} UTF-8 bytes`);
   }
   return {
     pitchId: raw.pitchId,
