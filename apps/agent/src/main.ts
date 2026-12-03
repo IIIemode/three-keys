@@ -1,6 +1,6 @@
 import { link, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type MirrorPort, type NameServicePort } from "@three-keys/application";
+import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type DeliberateDeps, type CursorStorePort, type MirrorPort, type NameServicePort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
 
@@ -129,7 +129,12 @@ export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number)
   }
 }
 
-export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<MirrorPort, "topicMessagesAfter" | "topicMessage">, deliberate: { run(input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string }): Promise<unknown>; rejectRequest(pitchId: string, scheduleId: string): Promise<void> }, cursor: CursorStorePort, log: (message: string) => void = () => {}): Promise<void> {
+/** The persona system prompt is the agent's own ENS `agent-context` record verified at startup, never a local file. */
+export function deliberateWithEnsPersona(gate: { persona: string }, deps: Omit<DeliberateDeps, "persona">): Deliberate {
+  return new Deliberate({ ...deps, persona: gate.persona });
+}
+
+export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<MirrorPort, "topicMessagesAfter" | "topicMessage">, deliberate: { run(input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string }): Promise<unknown>; rejectRequest(pitchId: string, scheduleId: string, envelopeBodyHash: string): Promise<void> }, cursor: CursorStorePort, log: (message: string) => void = () => {}): Promise<void> {
   const sequence = await cursor.get();
   const messages = await mirror.topicMessagesAfter(config.topics.proposals, sequence);
   let validated = sequence;
@@ -142,7 +147,7 @@ export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<Mir
     if (message.sequenceNumber <= prior) throw new Error("proposal topic sequence numbers are invalid");
     const built = await buildDeliberateInput(message, mirror, config.topics.requests);
     if ("skip" in built) log(`skipped proposal sequence ${message.sequenceNumber}: ${built.skip}`);
-    else if ("reject" in built) await deliberate.rejectRequest(built.pitchId, built.scheduleId);
+    else if ("reject" in built) await deliberate.rejectRequest(built.pitchId, built.scheduleId, built.envelopeBodyHash);
     else await deliberate.run(built.input);
     await cursor.set(message.sequenceNumber);
     prior = message.sequenceNumber;
@@ -163,14 +168,14 @@ export async function runAgent(configPath: string, log: (message: string) => voi
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const deliberate = new Deliberate({
+  const deliberate = deliberateWithEnsPersona(gate, {
     mirror, decoder: { decode: toScheduledSwapBody },
     dex: new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
     market: new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
     decisions: new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: new FileOutstanding(`${config.dataDir}/outstanding.json`),
     llm: new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
     verdicts: new HederaVerdictTopic(client, config.topics.verdicts, key), signer: new HederaScheduleSigner(client, config.feeAccountId, key),
-    clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona,
+    clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent,
   });
   const cursor = new FileCursor(`${config.dataDir}/proposal-cursor.json`);
   await pollLoop(

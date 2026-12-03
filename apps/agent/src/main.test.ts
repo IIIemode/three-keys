@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { NameServicePort, MirrorPort } from "@three-keys/application";
 import type { PolicyConfig } from "@three-keys/domain";
-import { acquireLock, poll, pollLoop, releaseLock, startup, takeOverStaleLock } from "./main.js";
+import { deliberateWithEnsPersona, acquireLock, poll, pollLoop, releaseLock, startup, takeOverStaleLock } from "./main.js";
 import { FileCursor } from "@three-keys/infrastructure";
 
 const key = (n: string) => `02${n.repeat(64)}`;
@@ -83,6 +83,10 @@ describe("agent startup", () => {
   it("refuses a worker treasury id that differs from the policy even when its long-zero address is consistent", async () => {
     const policy = { ...config, treasuryAccountId: "0.0.999", treasuryEvmAddress: `0x${"0".repeat(37)}3e6` }; // long-zero of 0.0.998
     expect((await startup({ ...agentConfig, policy, parentEnsName: "threekeys.eth", treasuryId: "0.0.998", topics }, { names, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("config");
+  });
+  it("hands the ENS agent-context from startup to the Deliberate persona", () => {
+    const deliberate = deliberateWithEnsPersona({ persona: "ens risk officer context" }, { agent: "claude" } as never);
+    expect((deliberate as unknown as { deps: { persona: string } }).deps.persona).toBe("ens risk officer context");
   });
   it("runs polling iterations single-flight", async () => {
     let runs = 0; let active = 0; let maxActive = 0;
