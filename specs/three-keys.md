@@ -106,6 +106,14 @@ scripts/setup            treasury, keys, topics, associations, ENS names and rol
 | S4 | ENS: parent + one agent name on own resolver; agent `setText` on `last-verdict` ok, on `agent-context` reverts | resolves via Universal Resolver; revert seen | wildcard records on the parent, owner writes |
 | S5 | Uniswap: QuoterV2 USDC -> USDT and pool `observe` on publicnode | numbers returned | backup RPC |
 
+### 9a. Spike results (03.12, all five passed; details in `spikes/sN/NOTES.md`)
+
+- **S1:** treasury `0.0.11716692` with `ThresholdKey(2,[A,B,C])` executes a scheduled transfer on the 2nd signature; admin-key delete works. Mirror `signatures[]` also lists the fee payer's key, so votes are counted by committee keys only. An identical body returns the existing schedule id even after execution -> `pitchId` in the memo is mandatory. Re-sending the same signed transaction returns `DUPLICATE_TRANSACTION` (safe retry). **Change:** each agent worker gets its own small fee-paying account for `ScheduleSign` (~0.021 HBAR per signature).
+- **S2:** scheduled swap 2 HBAR -> 5.036768 USDC executed (inner CONTRACTCALL SUCCESS, gas 143.7k of 400k). Path must use the WHBAR **token** `0.0.15058`; the router's `WHBAR()` contract `0.0.15057` reverts with `INVALID_PATH`. Schedule payer and memo come from the mirror schedule record, not from the body. The treasury's gas fee scales with the gas **limit** -> signers enforce a gas cap (300k). Swap ScheduleCreate costs ~1.9 HBAR (proposer budget).
+- **S3:** hollow-account onboarding works; real sponsor cost ~1.46 HBAR per visitor (0.5 sent + ~0.96 auto-create), not ~1. Mirror id lookup lags ~2 s (retry loop). Completion by the visitor's first HCS message is free.
+- **S4:** `threekeys.eth` registered (Sepolia ENSv2, until 2027-02-01). Subnames need the parent's UserRegistry as `subregistry`; `claude.threekeys.eth` has its own resolver; agent role scoped to `last-verdict` works, `agent-context` by the agent reverts on-chain (`EACUnauthorizedAccountRoles`).
+- **S5:** USDC/USDT 0.01 % pool `0x3416cF6C708Da44DB2624D63ea0AAef7113527C6` (deepest); spot 1.000935, TWAP 1.000900; whole read = one viem multicall, 0.6-0.9 s; backup RPC `eth.drpc.org`.
+
 ## 10. Plan by day (owner ~10-12 h total)
 
 | day (MSK) | agents (Scheme C: Codex implements, Claude reviews; signer and policy code gets adversarial review) | owner |
