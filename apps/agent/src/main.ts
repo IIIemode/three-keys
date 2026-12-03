@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { acquireLock, createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
@@ -75,6 +75,16 @@ function parseConfig(raw: string): AgentConfig {
   for (const field of ["perPitchCapTinybar", "dailyCapTinybar", "maxGas", "maxTxFeeTinybar"] as const) policy[field] = BigInt(policy[field] as unknown as string | number) as never;
   return config;
 }
+
+/** Private agent keys must be a regular file readable only by the worker's OS user. */
+export async function keyFileIsSafe(path: string): Promise<boolean> {
+  try {
+    const stat = await lstat(path);
+    return typeof process.geteuid === "function" && stat.isFile() && stat.uid === process.geteuid() && (stat.mode & 0o077) === 0;
+  } catch {
+    return false;
+  }
+}
 export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
 export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true): Promise<void> {
@@ -119,6 +129,7 @@ export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<Mir
 
 export async function runAgent(configPath: string, log: (message: string) => void = console.log): Promise<void> {
   const config = parseConfig(await readFile(configPath, "utf8"));
+  if (!await keyFileIsSafe(config.keyPath)) { log("agent key file permissions invalid"); process.exitCode = 1; return; }
   const mirror = new MirrorClient(config.mirrorUrl);
   const names = new EnsNameService(config.ensRpcUrl);
   const keyText = await readFile(config.keyPath, "utf8");

@@ -34,7 +34,11 @@ function parsePitch(value: unknown): { pitchId: string; target: "USDC" | "SAUCE"
 
 function sec(timestamp: string): bigint | null { const match = /^(\d+)(?:\.\d+)?$/.exec(timestamp); return match === null ? null : BigInt(match[1]!); }
 function transactionStart(transactionId: string, fallback: bigint): bigint { const match = /@([0-9]+)\.[0-9]+$/.exec(transactionId); return match === null ? fallback : BigInt(match[1]!); }
-function statusIsTerminal(state: ProposalRecord["state"]): boolean { return state === "selfRejected" || state === "rejected" || state === "executed" || state === "expired" || state === "failed"; }
+function statusIsTerminal(state: ProposalRecord["state"]): boolean { return state === "selfRejected" || state === "rejected" || state === "executed" || state === "swapFailed" || state === "expired" || state === "failed"; }
+function recordScheduledOutcome(record: ProposalRecord, outcome: string): void {
+  record.state = outcome === "SUCCESS" ? "executed" : "swapFailed";
+  record.outcome = outcome;
+}
 function sameBuiltBody(left: ScheduledSwapBody, right: ScheduledSwapBody): boolean {
   return canonicalJson({ ...left, scheduleId: "ignored" }) === canonicalJson({ ...right, scheduleId: "ignored" });
 }
@@ -100,7 +104,7 @@ export class Proposer {
       const deletion = await this.deps.ledger.deleteSchedule(record.scheduleId!);
       if (deletion.status !== "SUCCESS") {
         if (deletion.status === "SCHEDULE_ALREADY_DELETED") { record.state = "selfRejected"; record.reasons = ["body mismatch"]; await this.save(journal); return; }
-        if (deletion.status === "SCHEDULE_ALREADY_EXECUTED") { const result = await this.deps.mirror.scheduledInnerResult(record.transactionId!); if (result !== null) { record.state = "executed"; record.outcome = result; await this.save(journal); } return; }
+        if (deletion.status === "SCHEDULE_ALREADY_EXECUTED") { const result = await this.deps.mirror.scheduledInnerResult(record.transactionId!); if (result !== null) { recordScheduledOutcome(record, result); await this.save(journal); } return; }
         throw new Error(`schedule delete ${deletion.status}`);
       }
       record.state = "selfRejected"; record.reasons = ["body mismatch"]; await this.save(journal); return;
@@ -116,7 +120,7 @@ export class Proposer {
     if (schedule === null) return;
     if (schedule.executedTimestamp !== null) {
       const result = await this.deps.mirror.scheduledInnerResult(record.transactionId!);
-      if (result !== null) { record.state = "executed"; record.outcome = result; await this.save(journal); }
+      if (result !== null) { recordScheduledOutcome(record, result); await this.save(journal); }
       return;
     }
     if (schedule.deleted) { record.state = "rejected"; await this.save(journal); return; }
@@ -181,7 +185,7 @@ export class Proposer {
       const expirationSec = nowSec + BigInt(this.config.scheduleLifetimeSec); const deadlineSec = expirationSec + 60n;
       const calldata = this.deps.ledger.buildSwapCalldata({ amountOutMin, path: [this.config.policy.whbarEvmAddress, this.config.policy.tokenEvmAddress[parsed.target]], recipient: this.config.policy.treasuryEvmAddress, deadlineSec });
       const body: ScheduledSwapBody = { scheduleId: "pending", payerAccountId: this.config.treasuryId, contractEvmAddress: this.config.policy.routerEvmAddress, functionSelector: this.config.policy.swapSelector, path: [this.config.policy.whbarEvmAddress, this.config.policy.tokenEvmAddress[parsed.target]], recipientEvmAddress: this.config.policy.treasuryEvmAddress, payableTinybar: parsed.amountTinybar, maxTransactionFeeTinybar: this.config.innerMaxFeeTinybar, amountOutMin, deadlineSec, gas: this.config.gas, scheduleMemo: parsed.pitchId, expirationSec, waitForExpiry: false, strictDecode: true };
-      const outstanding = journal.proposals.filter((proposal) => (proposal.state === "published" || proposal.state === "executed" || proposal.state === "rejected") && proposal.body !== undefined && proposal.body.expirationSec + 60n >= nowSec).reduce((total, proposal) => total + proposal.body!.payableTinybar, 0n);
+      const outstanding = journal.proposals.filter((proposal) => (proposal.state === "published" || proposal.state === "executed" || proposal.state === "swapFailed" || proposal.state === "rejected") && proposal.body !== undefined && proposal.body.expirationSec + 60n >= nowSec).reduce((total, proposal) => total + proposal.body!.payableTinybar, 0n);
       const check = evaluatePolicy({ pitch: { pitchId: parsed.pitchId, action: { kind: "swap", to: parsed.target, amountTinybar: parsed.amountTinybar }, thesis: "request evidence" }, body, envelopeBodyHash: bodyHash(body), quote, peg, executedLast24hTinybar: executed, ownOutstandingSignedTinybar: outstanding, otherOpenSchedules: 0, priorDecisions: [], nowMs, config: this.config.policy });
       if (!check.ok) {
         if (check.violations.every((violation) => violation.code === "DAILY_CAP") && executed + parsed.amountTinybar <= this.config.policy.dailyCapTinybar) { if (changed) await this.save(journal); return; }
