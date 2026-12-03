@@ -36,13 +36,15 @@ export function client() {
 
 /** Load or generate agent keys A, B, C (ECDSA secp256k1). Prints nothing secret. */
 export function agentKeys() {
+  // Spikes sign with real agent keys and bypass the production policy by design: never load them unarmed.
+  if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spikes sign with agent keys and bypass policy: set SPIKE_ARM_SIGNING=1 to run");
   if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
   const out = {};
   for (const name of ["a", "b", "c"]) {
     const file = join(KEY_DIR, `agent-${name}.key`);
     let key;
     if (existsSync(file)) {
-      key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim());
+      key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim().replace(/^0x/i, ""));
     } else {
       key = PrivateKey.generateECDSA();
       writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600 });

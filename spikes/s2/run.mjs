@@ -1,6 +1,6 @@
 // S2: scheduled ContractExecute on SaucerSwap V1 RouterV3 swapExactETHForTokens HBAR -> USDC,
 // payer = treasury, executed by agent signatures A + B; then decode the body from the mirror node.
-// Usage: node --env-file=<operator env> s2/run.mjs [amountHbar=2]
+// Usage: SPIKE_ARM_SIGNING=1 node --env-file=<operator env> s2/run.mjs [amountHbar=2]
 import {
   ScheduleCreateTransaction, ScheduleSignTransaction, ContractExecuteTransaction,
   TransactionReceiptQuery, AccountId, ContractId, Hbar, Timestamp,
@@ -16,8 +16,15 @@ const ROUTER = "0.0.19264";
 const WHBAR_TOKEN = "0.0.15058"; // HTS token used in the path; router.WHBAR() returns the WHBAR *contract* 0.0.15057
 const USDC = "0.0.5449";
 const SLIPPAGE_BPS = 200n;
-const amountHbar = Number(process.argv[2] ?? 2);
-if (!(amountHbar > 0 && amountHbar <= 5)) throw new Error("amount must be in (0, 5] HBAR");
+// Spike only: this script signs with real agent keys and bypasses the production policy and peg guard
+// by design (it measures the network path). It refuses to run unless explicitly armed.
+if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spike signs with agent keys and bypasses policy: set SPIKE_ARM_SIGNING=1 to run");
+const amountArg = process.argv[2] ?? "2";
+if (!/^[0-9]{1,2}(\.[0-9]{1,8})?$/.test(amountArg)) throw new Error("amount must be a decimal HBAR string with at most 8 fraction digits");
+const [whole, frac = ""] = amountArg.split(".");
+const amountTinybarArg = BigInt(whole) * 100_000_000n + BigInt(frac.padEnd(8, "0"));
+if (!(amountTinybarArg > 0n && amountTinybarArg <= 500_000_000n)) throw new Error("amount must be in (0, 5] HBAR");
+const amountHbar = amountArg;
 
 const { client: c, op } = client();
 const keys = agentKeys();
@@ -28,7 +35,7 @@ const log = { treasury: T, amountHbar };
 const routerAddr = entityIdToLongZero(ROUTER);
 const path = [entityIdToLongZero(WHBAR_TOKEN), entityIdToLongZero(USDC)];
 const treasuryAddr = entityIdToLongZero(T);
-const amountIn = BigInt(Math.round(amountHbar * 1e8)); // tinybar; WHBAR has 8 decimals
+const amountIn = amountTinybarArg; // tinybar; WHBAR has 8 decimals
 
 const viewAbi = parseAbi(["function getAmountsOut(uint256 amountIn, address[] path) view returns (uint256[] amounts)"]);
 async function contractCall(body) {
@@ -107,6 +114,10 @@ log.decoded = decoded;
 log.fieldCheck = fieldCheck;
 log.decoderPass = Object.values(fieldCheck).every(Boolean);
 console.log("decoder field check", fieldCheck, "pass", log.decoderPass);
+if (!log.decoderPass) {
+  writeFileSync(new URL("./run-log.json", import.meta.url), JSON.stringify(log, bigintJson, 2));
+  throw new Error("decoded schedule body differs from what was proposed: refusing to sign");
+}
 
 // ---- 5. agent signatures A then B
 async function sign(key) {
