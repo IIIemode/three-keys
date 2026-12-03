@@ -1,4 +1,4 @@
-import type { PegReading, SwapTarget } from "@three-keys/domain";
+import type { PegReading, ScheduledSwapBody, SwapTarget, VerdictPayload } from "@three-keys/domain";
 
 export type MirrorSchedule = {
   scheduleId: string;
@@ -19,7 +19,7 @@ export type TreasuryKey =
 
 export interface MirrorPort {
   getSchedule(scheduleId: string): Promise<MirrorSchedule | null>;
-  listOpenTreasurySchedules(treasuryId: string, nowSec: bigint): Promise<string[]>;
+  listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]>;
   treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint>;
   accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
@@ -59,4 +59,38 @@ export interface NameServicePort {
 
 export interface ClockPort {
   nowMs(): number;
+}
+
+export interface ScheduleDecoderPort {
+  decode(schedule: MirrorSchedule): { body: ScheduledSwapBody } | { error: string };
+}
+
+export type PriorDecision = { pitchId: string; scheduleId: string; status: "inflight" | "final" };
+
+export interface DecisionStorePort {
+  list(): Promise<PriorDecision[]>;
+  markInflight(pitchId: string, scheduleId: string): Promise<void>;
+  markFinal(pitchId: string, scheduleId: string, vote: "yes" | "no"): Promise<void>;
+}
+
+export interface OutstandingPort {
+  reserve(scheduleId: string, payableTinybar: bigint, expirationSec: bigint): Promise<void>;
+  ownOutstandingSignedTinybar(nowSec: bigint): Promise<bigint>;
+}
+
+export interface LlmPort {
+  complete(input: { system: string; user: string }): Promise<string | null>;
+}
+
+export interface VerdictTopicPort {
+  publish(payload: VerdictPayload): Promise<void>;
+}
+
+export interface SignerPort {
+  scheduleSign(scheduleId: string): Promise<{ status: string }>;
+}
+
+export interface CursorStorePort {
+  get(): Promise<number>;
+  set(sequenceNumber: number): Promise<void>;
 }
