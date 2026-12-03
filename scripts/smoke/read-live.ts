@@ -8,7 +8,7 @@ const dex = new SaucerSwapDex("https://testnet.mirrornode.hedera.com", {
   whbarTokenEvmAddress: "0x0000000000000000000000000000000000003ad2",
   tokenEvmAddress: {
     USDC: "0x0000000000000000000000000000000000001549",
-    SAUCE: "0x000000000000000000000000000000000000120f46",
+    SAUCE: "0x0000000000000000000000000000000000120f46",
   },
 });
 const market = new UniswapMarketDesk("https://ethereum-rpc.publicnode.com", "https://eth.drpc.org");

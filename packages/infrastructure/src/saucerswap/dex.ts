@@ -10,18 +10,23 @@ export type SaucerSwapConfig = {
   tokenEvmAddress: Record<SwapTarget, `0x${string}`>;
 };
 
+export type SaucerSwapOptions = { timeoutMs?: number };
+
 /** SaucerSwap V1 quote reader. The path deliberately starts with the WHBAR token, not its contract. */
 export class SaucerSwapDex implements DexPort {
   private readonly base: string;
   private readonly config: SaucerSwapConfig;
   private readonly request: typeof fetch;
   private readonly now: () => number;
+  private readonly timeoutMs: number;
 
-  constructor(mirrorBaseUrl: string, config: SaucerSwapConfig, request: typeof fetch = fetch, now: () => number = Date.now) {
+  constructor(mirrorBaseUrl: string, config: SaucerSwapConfig, request: typeof fetch = fetch, now: () => number = Date.now, options: SaucerSwapOptions = {}) {
     this.base = mirrorBaseUrl.replace(/\/$/, "");
     this.config = config;
     this.request = request;
     this.now = now;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1) throw new Error("SaucerSwap timeout must be a positive integer");
   }
 
   async quoteHbarToToken(amountTinybar: bigint, target: SwapTarget): Promise<{ amountInTinybar: bigint; to: SwapTarget; amountOut: bigint; fetchedAtMs: number }> {
@@ -31,6 +36,7 @@ export class SaucerSwapDex implements DexPort {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ data, to: this.config.routerEvmAddress, block: "latest" }),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
     const body = await response.json() as { result?: `0x${string}` };
     if (!response.ok || body.result === undefined) throw new Error(`SaucerSwap quote failed: ${response.status}`);

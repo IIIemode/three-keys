@@ -31,7 +31,7 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
   if (typeof record.confidence !== "number" || !Number.isFinite(record.confidence) || record.confidence < 0 || record.confidence > 1) return invalid("confidence must be 0..1");
   if (!Array.isArray(record.reasons) || record.reasons.length < 1 || record.reasons.length > 3 || record.reasons.some((reason) => typeof reason !== "string" || Array.from(reason).length > 200)) return invalid("reasons must contain 1-3 short strings");
   // The signed verdict envelope must fit one HCS message (1024 bytes): bound the reasons as they are serialized
-  // (JSON escaping included), in UTF-8 bytes, not characters. The envelope builder asserts the total size.
+  // (JSON escaping included), in UTF-8 bytes, not characters. verdictEnvelope.ts's envelopeFits checks the total size.
   if (new TextEncoder().encode(JSON.stringify(record.reasons)).length > MAX_REASONS_JSON_BYTES) return invalid(`reasons exceed ${MAX_REASONS_JSON_BYTES} serialized UTF-8 bytes`);
   return { vote: record.vote, confidence: record.confidence, reasons: record.reasons as string[] };
 }

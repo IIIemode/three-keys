@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decide, parseLlmVerdict } from "./verdict.js";
+import { decide, MAX_REASONS_JSON_BYTES, parseLlmVerdict } from "./verdict.js";
 import { validInput } from "./policyFixture.js";
 
 const yes = '{"vote":"yes","confidence":0.9,"reasons":["within policy"]}';
@@ -83,5 +83,11 @@ describe("decide", () => {
   it("accepts reasons exactly at the 554-byte serialized limit", () => {
     const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: ["a".repeat(181), "b".repeat(181), "c".repeat(182)] }));
     expect(parsed.vote).toBe("yes");
+  });
+  it("rejects reasons one serialized byte beyond the limit", () => {
+    const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: ["a".repeat(181), "b".repeat(181), "c".repeat(183)] }));
+    expect(new TextEncoder().encode(JSON.stringify(["a".repeat(181), "b".repeat(181), "c".repeat(183)])).length).toBe(MAX_REASONS_JSON_BYTES + 1);
+    expect(parsed.vote).toBe("no");
+    expect(parsed.parseError).toBe(`reasons exceed ${MAX_REASONS_JSON_BYTES} serialized UTF-8 bytes`);
   });
 });
