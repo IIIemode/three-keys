@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkCommitteeMatchesTreasury } from "@three-keys/application";
 import { MirrorClient } from "./mirrorClient.js";
+import { HederaProposerLedger } from "./proposerLedger.js";
 
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }); }
 
@@ -30,6 +31,11 @@ describe("MirrorClient", () => {
     await expect(client.topicMessagesAfter("0.0.1", 6)).resolves.toMatchObject([{ sequenceNumber: 7, chunkTotal: 1 }, { sequenceNumber: 8, chunkTotal: 1 }]);
     await expect(client.topicMessage("0.0.1", 9)).resolves.toMatchObject({ sequenceNumber: 9, payerAccountId: "0.0.7" });
     expect(seen[0]).toContain("sequencenumber=gt:6");
+  });
+  it("reads a topic head in one descending-message request", async () => {
+    let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ messages: [{ sequence_number: 41, consensus_timestamp: "1.0", payer_account_id: "0.0.7", message: "e30=" }] }); };
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).topicHeadSequence("0.0.1")).resolves.toBe(41);
+    expect(seen).toContain("order=desc&limit=1");
   });
 
   it("returns null only for a missing topic message and throws for other errors", async () => {
@@ -110,11 +116,21 @@ describe("MirrorClient", () => {
   });
 
   it("finds the create receipt by transaction id and ignores scheduled children", async () => {
-    const request = async () => response({ transactions: [
+    let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ transactions: [
       { name: "CONTRACTCALL", scheduled: true, result: "SUCCESS", entity_id: "0.0.1" },
       { name: "SCHEDULECREATE", scheduled: false, nonce: 0, result: "SUCCESS", entity_id: "0.0.11", consensus_timestamp: "100.2" },
-    ] });
-    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).transactionById("0.0.8-100-1")).resolves.toEqual({ result: "SUCCESS", scheduleId: "0.0.11", consensusTimestamp: "100.2" });
+    ] }); };
+    const sdkTransactionId = new HederaProposerLedger(undefined as never, "0.0.8", undefined as never, "0.0.1", "0.0.2").newTransactionId();
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).transactionById(sdkTransactionId)).resolves.toEqual({ result: "SUCCESS", scheduleId: "0.0.11", consensusTimestamp: "100.2" });
+    expect(sdkTransactionId).toContain("@"); expect(seen).toContain("/0.0.8-"); expect(seen).not.toContain("@");
+  });
+  it("accepts only accounts whose creating transaction id starts with the sponsor account", async () => {
+    const request = async (input: string | URL | Request) => String(input).includes("/accounts/")
+      ? response({ created_timestamp: "1796319785.877091084" })
+      : response({ transactions: [{ transaction_id: "0.0.11597533-1796319778-183745542" }] });
+    const client = new MirrorClient("https://mirror.example", request as typeof fetch);
+    await expect(client.payerWasCreatedBy("0.0.11716692", "0.0.11597533")).resolves.toBe(true);
+    await expect(client.payerWasCreatedBy("0.0.11716692", "0.0.9")).resolves.toBe(false);
   });
   it("returns a typed simulation revert for HTTP 400 and throws transport failures", async () => {
     const reverted = new MirrorClient("https://mirror.example", (async () => response({ _status: { messages: [{ message: "CONTRACT_REVERT_EXECUTED" }] } }, 400)) as typeof fetch);

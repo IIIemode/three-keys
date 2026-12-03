@@ -11,6 +11,10 @@ export function createTestnetProposerClient(operatorId: string, keyText: string)
   } catch { throw new Error("operator key is not a valid ECDSA key"); }
 }
 
+export async function scheduleDeleteReceiptStatus(response: { getReceiptQuery(client: Client): { setValidateStatus(validate: boolean): { execute(client: Client): Promise<{ status: { toString(): string } }> } } }, client: Client): Promise<string> {
+  return (await response.getReceiptQuery(client).setValidateStatus(false).execute(client)).status.toString();
+}
+
 /** Hedera operator adapter. It receives a pre-generated transaction id from the durable use case. */
 export class HederaProposerLedger implements ProposerLedgerPort {
   constructor(private readonly client: Client, private readonly operatorId: string, private readonly key: PrivateKey, private readonly routerId: string, private readonly proposalsTopic: string) {}
@@ -29,7 +33,7 @@ export class HederaProposerLedger implements ProposerLedgerPort {
   async deleteSchedule(scheduleId: string): Promise<{ status: string }> {
     const transaction = await new ScheduleDeleteTransaction().setScheduleId(scheduleId).freezeWith(this.client);
     await transaction.sign(this.key);
-    return { status: (await (await transaction.execute(this.client)).getReceipt(this.client)).status.toString() };
+    return { status: await scheduleDeleteReceiptStatus(await transaction.execute(this.client), this.client) };
   }
   async publishProposal(json: string): Promise<void> {
     const transaction = await new TopicMessageSubmitTransaction().setTopicId(TopicId.fromString(this.proposalsTopic)).setMessage(json).freezeWith(this.client);

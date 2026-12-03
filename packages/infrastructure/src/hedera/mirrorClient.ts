@@ -31,6 +31,11 @@ function consensusSec(value: unknown): bigint {
   return parsed;
 }
 
+function mirrorTransactionId(transactionId: string): string {
+  const match = /^(0\.0\.[0-9]+)@([0-9]+)\.([0-9]+)$/.exec(transactionId);
+  return match === null ? transactionId : `${match[1]}-${match[2]}-${match[3]!.padStart(9, "0")}`;
+}
+
 function topicMessage(value: Json): TopicMessage {
   if (!Number.isSafeInteger(value.sequence_number) || value.sequence_number < 1) throw new Error("mirror topic sequence number is invalid");
   if (typeof value.consensus_timestamp !== "string" || sec(value.consensus_timestamp) === null) throw new Error("mirror topic consensus timestamp is invalid");
@@ -229,6 +234,13 @@ export class MirrorClient implements MirrorPort {
     });
   }
 
+  async topicHeadSequence(topicId: string): Promise<number> {
+    const { body } = await this.json(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?order=desc&limit=1`);
+    const messages = array(body.messages, "messages");
+    if (messages.length === 0) return 0;
+    return topicMessage(messages[0]!).sequenceNumber;
+  }
+
   async topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null> {
     if (!Number.isSafeInteger(sequenceNumber) || sequenceNumber < 1) throw new Error("mirror topic sequence number is invalid");
     const response = await this.request(url(this.base, `/api/v1/topics/${encodeURIComponent(topicId)}/messages/${sequenceNumber}`), { signal: AbortSignal.timeout(this.timeoutMs) });
@@ -238,8 +250,16 @@ export class MirrorClient implements MirrorPort {
     return topicMessage(body);
   }
 
+  async payerWasCreatedBy(payerAccountId: string, sponsorAccountId: string): Promise<boolean> {
+    const { body: account } = await this.json(`/api/v1/accounts/${encodeURIComponent(payerAccountId)}`);
+    if (typeof account.created_timestamp !== "string" || sec(account.created_timestamp) === null) throw new Error("mirror account created_timestamp is invalid");
+    const { body } = await this.json(`/api/v1/transactions?timestamp=${encodeURIComponent(account.created_timestamp)}`);
+    const transactions = array(body.transactions, "transactions");
+    return transactions.some((transaction) => typeof transaction.transaction_id === "string" && transaction.transaction_id.startsWith(`${sponsorAccountId}-`));
+  }
+
   async transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null> {
-    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(transactionId)}`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
@@ -250,7 +270,7 @@ export class MirrorClient implements MirrorPort {
   }
 
   async scheduledInnerResult(transactionId: string): Promise<string | null> {
-    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(transactionId)}?scheduled=true`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}?scheduled=true`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);

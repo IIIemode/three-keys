@@ -1,4 +1,4 @@
-import { bodyHash, canonicalJson, evaluatePolicy, parsePitch as domainParsePitch, proposalEnvelopeJson, tally, type PolicyConfig, type ScheduledSwapBody } from "@three-keys/domain";
+import { bodyHash, canonicalJson, evaluatePolicy, parsePitch as domainParsePitch, proposalEnvelopeJson, proposerMinOut, tally, type PolicyConfig, type ScheduledSwapBody } from "@three-keys/domain";
 import type { ClockPort, CommitteeMember, DexPort, MarketDeskPort, MirrorPort, ProposalRecord, ProposerJournal, ProposerJournalPort, ProposerLedgerPort, ScheduleDecoderPort, VerdictVerifierPort } from "./ports.js";
 
 export type ProposerConfig = {
@@ -6,6 +6,7 @@ export type ProposerConfig = {
   topics: { requests: string; proposals: string; verdicts: string };
   policy: PolicyConfig; minPitchTinybar: bigint; dailyCapTinybar: bigint;
   maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number;
+  extraAllowedPayers: string[];
   llmDailyCapPerVisitor: number; llmDailyCapTotal: number;
   proposerSlippageBps: number; gas: bigint; innerMaxFeeTinybar: bigint; scheduleLifetimeSec: number; maxRequestAgeSec: number;
 };
@@ -16,7 +17,7 @@ export type ProposerDeps = {
   committee: CommitteeMember[]; clock: ClockPort; log?: (message: string) => void;
 };
 
-export function emptyProposerJournal(): ProposerJournal { return { requestCursor: 0, verdictCursor: 0, proposals: [], skips: [] }; }
+export function emptyProposerJournal(): ProposerJournal { return { requestCursor: 0, verdictCursor: 0, proposals: [], skips: [], skipCount: 0, sponsoredPayers: [] }; }
 
 function decodeMessage(messageBase64: string): unknown | null {
   try { return JSON.parse(new TextDecoder().decode(Buffer.from(messageBase64, "base64"))); } catch { return null; }
@@ -47,8 +48,20 @@ function validVerdict(value: unknown): value is { payload: { v: 1; agent: string
 
 /** Durable, single-flight proposer state machine. Every external unreadable value throws and is retried next tick. */
 export class Proposer {
+  private readonly config: ProposerConfig;
   private readonly log: (message: string) => void;
-  constructor(private readonly config: ProposerConfig, private readonly deps: ProposerDeps) { this.log = deps.log ?? (() => {}); }
+  constructor(config: ProposerConfig, private readonly deps: ProposerDeps) {
+    this.config = {
+      ...config,
+      policy: {
+        ...config.policy,
+        treasuryEvmAddress: config.policy.treasuryEvmAddress.toLowerCase(), routerEvmAddress: config.policy.routerEvmAddress.toLowerCase(),
+        swapSelector: config.policy.swapSelector.toLowerCase(), whbarEvmAddress: config.policy.whbarEvmAddress.toLowerCase(),
+        tokenEvmAddress: { USDC: config.policy.tokenEvmAddress.USDC.toLowerCase(), SAUCE: config.policy.tokenEvmAddress.SAUCE.toLowerCase() },
+      },
+    };
+    this.log = deps.log ?? (() => {});
+  }
 
   async tick(): Promise<void> {
     const journal = (await this.deps.journal.load()) ?? emptyProposerJournal();
@@ -59,7 +72,9 @@ export class Proposer {
 
   private async save(journal: ProposerJournal): Promise<void> { await this.deps.journal.save(journal); }
   private skip(journal: ProposerJournal, sequence: number, reason: string): void {
-    journal.requestCursor = sequence; journal.skips.push({ requestSeq: sequence, reason, atMs: this.deps.clock.nowMs() }); this.log(`skipped request ${sequence}: ${reason}`);
+    journal.requestCursor = sequence; journal.skipCount += 1; journal.skips.push({ requestSeq: sequence, reason, atMs: this.deps.clock.nowMs() });
+    if (journal.skips.length > 100) journal.skips.splice(0, journal.skips.length - 100);
+    this.log(`skipped request ${sequence}: ${reason}`);
   }
 
   private async resolve(journal: ProposerJournal, record: ProposalRecord): Promise<void> {
@@ -91,8 +106,9 @@ export class Proposer {
       record.state = "selfRejected"; record.reasons = ["body mismatch"]; await this.save(journal); return;
     }
     record.body = decoded.body; record.bodyHash = bodyHash(decoded.body);
+    const verdictsFrom = await this.deps.mirror.topicHeadSequence(this.config.topics.verdicts);
     await this.deps.ledger.publishProposal(proposalEnvelopeJson({ v: 1, pitchId: record.pitchId, scheduleId: record.scheduleId!, bodyHash: record.bodyHash, requestSeq: record.requestSeq }));
-    record.state = "published"; record.verdictsFrom = journal.verdictCursor; await this.save(journal);
+    record.state = "published"; record.verdictsFrom = verdictsFrom; await this.save(journal);
   }
 
   private async resolvePublished(journal: ProposerJournal, record: ProposalRecord, nowSec: bigint): Promise<void> {
@@ -126,45 +142,54 @@ export class Proposer {
   }
 
   private async openNext(journal: ProposerJournal): Promise<void> {
-    const nowMs = this.deps.clock.nowMs(); const nowSec = BigInt(Math.floor(nowMs / 1000));
+    const tickNowMs = this.deps.clock.nowMs(); const tickNowSec = BigInt(Math.floor(tickNowMs / 1000)); let changed = false;
     for (let tried = 0; tried < 200; tried += 1) {
       const sequence = journal.requestCursor + 1;
       let message;
       try { message = await this.deps.mirror.topicMessage(this.config.topics.requests, sequence); }
       catch (error: unknown) {
-        if (error instanceof Error && error.message.startsWith("mirror topic")) { this.skip(journal, sequence, "malformed"); await this.save(journal); continue; }
+        if (error instanceof Error && error.message.startsWith("mirror topic")) { this.skip(journal, sequence, "malformed"); changed = true; continue; }
         throw error;
       }
-      if (message === null) return;
+      if (message === null) { if (changed) await this.save(journal); return; }
       const raw = decodeMessage(message.messageBase64);
       const parsed = raw === null ? null : parsePitch(raw);
-      if (message.chunkTotal !== 1) { this.skip(journal, sequence, "chunked"); await this.save(journal); continue; }
-      if (parsed === null) { this.skip(journal, sequence, "malformed"); await this.save(journal); continue; }
+      if (message.chunkTotal !== 1) { this.skip(journal, sequence, "chunked"); changed = true; continue; }
+      if (parsed === null) { this.skip(journal, sequence, "malformed"); changed = true; continue; }
       const timestamp = sec(message.consensusTimestamp);
-      if (timestamp === null || nowSec - timestamp > BigInt(this.config.maxRequestAgeSec)) { this.skip(journal, sequence, "stale"); await this.save(journal); continue; }
-      if (journal.proposals.some((proposal) => proposal.pitchId === parsed.pitchId)) { this.skip(journal, sequence, "duplicate pitchId"); await this.save(journal); continue; }
-      if (parsed.amountTinybar < this.config.minPitchTinybar) { this.skip(journal, sequence, "below minimum"); await this.save(journal); continue; }
-      if (parsed.amountTinybar > this.config.policy.perPitchCapTinybar) { this.skip(journal, sequence, "per-pitch cap"); await this.save(journal); continue; }
-      const since = nowMs - 86_400_000;
-      if (journal.proposals.filter((proposal) => proposal.createdAtMs >= since).length >= this.config.maxSchedulesPerDay) { this.skip(journal, sequence, "schedule budget"); await this.save(journal); continue; }
-      if (journal.proposals.filter((proposal) => proposal.requestPayer === message.payerAccountId && proposal.createdAtMs >= since).length >= this.config.maxProposalsPerPayerPerDay) { this.skip(journal, sequence, "payer budget"); await this.save(journal); continue; }
-      const open = await this.deps.mirror.listOpenTreasurySchedules(this.config.treasuryId, this.config.proposerAccountId, nowSec);
-      if (open.length !== 0) return;
-      const quote = await this.deps.dex.quoteHbarToToken(parsed.amountTinybar, parsed.target);
-      const amountOutMin = quote.amountOut * BigInt(10_000 - this.config.proposerSlippageBps) / 10_000n;
+      if (timestamp === null || tickNowSec - timestamp > BigInt(this.config.maxRequestAgeSec)) { this.skip(journal, sequence, "stale"); changed = true; continue; }
+      if (journal.proposals.some((proposal) => proposal.pitchId === parsed.pitchId)) { this.skip(journal, sequence, "duplicate pitchId"); changed = true; continue; }
+      if (parsed.amountTinybar < this.config.minPitchTinybar) { this.skip(journal, sequence, "below minimum"); changed = true; continue; }
+      if (parsed.amountTinybar > this.config.policy.perPitchCapTinybar) { this.skip(journal, sequence, "per-pitch cap"); changed = true; continue; }
+      if (!this.config.extraAllowedPayers.includes(message.payerAccountId) && !journal.sponsoredPayers.includes(message.payerAccountId)) {
+        if (!await this.deps.mirror.payerWasCreatedBy(message.payerAccountId, this.config.proposerAccountId)) { this.skip(journal, sequence, "unsponsored payer"); changed = true; continue; }
+        journal.sponsoredPayers.push(message.payerAccountId); changed = true;
+      }
+      const since = tickNowMs - 86_400_000;
+      if (journal.proposals.filter((proposal) => proposal.createdAtMs >= since).length >= this.config.maxSchedulesPerDay) { this.skip(journal, sequence, "schedule budget"); changed = true; continue; }
+      if (journal.proposals.filter((proposal) => proposal.requestPayer === message.payerAccountId && proposal.createdAtMs >= since).length >= this.config.maxProposalsPerPayerPerDay) { this.skip(journal, sequence, "payer budget"); changed = true; continue; }
+      const open = await this.deps.mirror.listOpenTreasurySchedules(this.config.treasuryId, this.config.proposerAccountId, tickNowSec);
+      if (open.length !== 0) { if (changed) await this.save(journal); return; }
+      const [quote, executed, peg, balance] = await Promise.all([
+        this.deps.dex.quoteHbarToToken(parsed.amountTinybar, parsed.target),
+        this.deps.mirror.treasuryOutflowLast24hTinybar(this.config.treasuryId, tickNowSec),
+        parsed.target === "USDC" ? this.deps.market.readPeg() : Promise.resolve(null),
+        this.deps.mirror.treasuryBalanceTinybar(this.config.treasuryId),
+      ]);
+      const nowMs = this.deps.clock.nowMs(); const nowSec = BigInt(Math.floor(nowMs / 1000));
+      const amountOutMin = proposerMinOut(quote.amountOut, this.config.proposerSlippageBps);
       const expirationSec = nowSec + BigInt(this.config.scheduleLifetimeSec); const deadlineSec = expirationSec + 60n;
       const calldata = this.deps.ledger.buildSwapCalldata({ amountOutMin, path: [this.config.policy.whbarEvmAddress, this.config.policy.tokenEvmAddress[parsed.target]], recipient: this.config.policy.treasuryEvmAddress, deadlineSec });
       const body: ScheduledSwapBody = { scheduleId: "pending", payerAccountId: this.config.treasuryId, contractEvmAddress: this.config.policy.routerEvmAddress, functionSelector: this.config.policy.swapSelector, path: [this.config.policy.whbarEvmAddress, this.config.policy.tokenEvmAddress[parsed.target]], recipientEvmAddress: this.config.policy.treasuryEvmAddress, payableTinybar: parsed.amountTinybar, maxTransactionFeeTinybar: this.config.innerMaxFeeTinybar, amountOutMin, deadlineSec, gas: this.config.gas, scheduleMemo: parsed.pitchId, expirationSec, waitForExpiry: false, strictDecode: true };
       const outstanding = journal.proposals.filter((proposal) => (proposal.state === "published" || proposal.state === "executed" || proposal.state === "rejected") && proposal.body !== undefined && proposal.body.expirationSec + 60n >= nowSec).reduce((total, proposal) => total + proposal.body!.payableTinybar, 0n);
-      const [executed, peg, balance] = await Promise.all([this.deps.mirror.treasuryOutflowLast24hTinybar(this.config.treasuryId, nowSec), parsed.target === "USDC" ? this.deps.market.readPeg() : Promise.resolve(null), this.deps.mirror.treasuryBalanceTinybar(this.config.treasuryId)]);
       const check = evaluatePolicy({ pitch: { pitchId: parsed.pitchId, action: { kind: "swap", to: parsed.target, amountTinybar: parsed.amountTinybar }, thesis: "request evidence" }, body, envelopeBodyHash: bodyHash(body), quote, peg, executedLast24hTinybar: executed, ownOutstandingSignedTinybar: outstanding, otherOpenSchedules: 0, priorDecisions: [], nowMs, config: this.config.policy });
       if (!check.ok) {
-        if (check.violations.every((violation) => violation.code === "DAILY_CAP") && executed + parsed.amountTinybar <= this.config.policy.dailyCapTinybar) return;
-        this.skip(journal, sequence, check.violations.map((violation) => violation.code).join(",")); await this.save(journal); continue;
+        if (check.violations.every((violation) => violation.code === "DAILY_CAP") && executed + parsed.amountTinybar <= this.config.policy.dailyCapTinybar) { if (changed) await this.save(journal); return; }
+        this.skip(journal, sequence, check.violations.map((violation) => violation.code).join(",")); changed = true; continue;
       }
-      if (balance < parsed.amountTinybar + 100_000_000n) { this.skip(journal, sequence, "treasury balance"); await this.save(journal); continue; }
+      if (balance < parsed.amountTinybar + 100_000_000n) { this.skip(journal, sequence, "treasury balance"); changed = true; continue; }
       const simulation = await this.deps.mirror.simulateContractCall({ from: this.config.policy.treasuryEvmAddress, to: this.config.policy.routerEvmAddress, valueTinybar: parsed.amountTinybar, data: calldata });
-      if (!simulation.ok) { this.skip(journal, sequence, "simulation revert"); await this.save(journal); continue; }
+      if (!simulation.ok) { this.skip(journal, sequence, "simulation revert"); changed = true; continue; }
       const transactionId = this.deps.ledger.newTransactionId();
       const record: ProposalRecord = { pitchId: parsed.pitchId, requestSeq: sequence, requestPayer: message.payerAccountId, amountTinybar: parsed.amountTinybar, target: parsed.target, createdAtMs: nowMs, validStartSec: transactionStart(transactionId, nowSec), transactionId, expirationSec, body, state: "creating" };
       journal.requestCursor = sequence; journal.proposals.push(record); await this.save(journal);
@@ -172,5 +197,6 @@ export class Proposer {
       record.scheduleId = created.scheduleId; record.body = { ...body, scheduleId: created.scheduleId }; record.state = "created"; await this.save(journal);
       return;
     }
+    if (changed) await this.save(journal);
   }
 }

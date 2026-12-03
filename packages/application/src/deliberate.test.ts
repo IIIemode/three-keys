@@ -29,7 +29,7 @@ function fixture() {
       listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n,
       treasuryBalanceTinybar: async () => 123_456_789n,
       accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
-      topicMessagesAfter: async () => [], topicMessage: async () => null,
+      topicMessagesAfter: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true,
       transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); },
       latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); },
     },

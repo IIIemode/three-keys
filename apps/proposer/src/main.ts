@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { checkCommitteeMatchesTreasury, emptyProposerJournal, proposalFromMessage, Proposer, type ClockPort, type CommitteeMember, type MirrorPort, type NameServicePort, type ProposerConfig } from "@three-keys/application";
+import { checkCommitteeMatchesTreasury, emptyProposerJournal, proposalFromMessage, Proposer, type ClockPort, type CommitteeMember, type MirrorPort, type NameServicePort, type ProposerConfig, type ProposerJournalPort } from "@three-keys/application";
 import { validatePolicyConfig, type PolicyConfig } from "@three-keys/domain";
 import { acquireLock, createTestnetProposerClient, EnsNameService, FileProposerJournal, HederaProposerLedger, HederaVerdictVerifier, MirrorClient, releaseLock, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
 
 export type StartupResult = { ok: true; committee: CommitteeMember[] } | { ok: false; reason: string };
-export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; log: (message: string) => void; proposerPublicKey: string };
+export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; log: (message: string) => void; proposerPublicKey: string; operatorAccountId: string };
 function longZeroAddress(id: string): string | null { const match = /^0\.0\.([0-9]+)$/.exec(id); return match === null ? null : `0x${BigInt(match[1]!).toString(16).padStart(40, "0")}`; }
 function sameKey(left: string, right: string): boolean { return /^(02|03)[0-9a-f]{64}$/i.test(left) && left.toLowerCase() === right.toLowerCase(); }
 
@@ -14,6 +14,7 @@ export async function startup(config: ProposerConfig, deps: StartupDeps): Promis
   if (policyErrors.length !== 0) return fail("policy", `invalid policy config: ${policyErrors.join(", ")}`);
   const address = longZeroAddress(config.treasuryId);
   if (config.treasuryId !== config.policy.treasuryAccountId || address === null || address.toLowerCase() !== config.policy.treasuryEvmAddress.toLowerCase()) return fail("config", "proposer config treasury does not match policy");
+  if (config.proposerAccountId !== deps.operatorAccountId) return fail("config", "proposer account != operator account");
   if (!Number.isInteger(config.proposerSlippageBps) || config.proposerSlippageBps < 0 || config.proposerSlippageBps >= config.policy.maxSlippageBps || config.gas > config.policy.maxGas || config.innerMaxFeeTinybar < 100_000_000n || config.innerMaxFeeTinybar > config.policy.maxTxFeeTinybar || config.scheduleLifetimeSec + 30 > config.policy.maxScheduleLifetimeSec || config.scheduleLifetimeSec + 90 > config.policy.maxDeadlineWindowSec || config.dailyCapTinybar !== config.policy.dailyCapTinybar || config.dailyCapTinybar < 10n * config.policy.perPitchCapTinybar || config.maxProposalsPerPayerPerDay > config.llmDailyCapPerVisitor || config.maxSchedulesPerDay > config.llmDailyCapTotal) return fail("parameters", "proposer build parameters violate policy");
   const committee = await deps.names.readCommittee(config.parentEnsName);
   if (committee.treasuryAccountId !== config.treasuryId) return fail("committee", "ENS committee != Hedera treasury key");
@@ -29,12 +30,14 @@ function parseConfig(raw: string): RuntimeConfig {
   const config = JSON.parse(raw) as RuntimeConfig & Record<string, unknown>; const policy = config.policy as PolicyConfig & Record<string, unknown>;
   for (const key of ["perPitchCapTinybar", "dailyCapTinybar", "maxGas", "maxTxFeeTinybar"] as const) policy[key] = BigInt(policy[key] as unknown as string) as never;
   for (const key of ["minPitchTinybar", "dailyCapTinybar", "gas", "innerMaxFeeTinybar"] as const) config[key] = BigInt(config[key] as unknown as string) as never;
+  for (const key of ["treasuryEvmAddress", "routerEvmAddress", "swapSelector", "whbarEvmAddress"] as const) policy[key] = String(policy[key]).toLowerCase() as never;
+  policy.tokenEvmAddress = { USDC: String(policy.tokenEvmAddress.USDC).toLowerCase(), SAUCE: String(policy.tokenEvmAddress.SAUCE).toLowerCase() };
   return config;
 }
-async function initializeJournal(journal: FileProposerJournal, mirror: MirrorPort, config: ProposerConfig): Promise<void> {
+export async function initializeJournal(journal: ProposerJournalPort, mirror: MirrorPort, config: ProposerConfig): Promise<void> {
   if (await journal.load() !== null) return;
-  const [proposals, verdicts] = await Promise.all([mirror.topicMessagesAfter(config.topics.proposals, 0), mirror.topicMessagesAfter(config.topics.verdicts, 0)]);
-  const state = emptyProposerJournal(); state.verdictCursor = verdicts.at(-1)?.sequenceNumber ?? 0;
+  const [proposals, verdictHead] = await Promise.all([mirror.topicMessagesAfter(config.topics.proposals, 0), mirror.topicHeadSequence(config.topics.verdicts)]);
+  const state = emptyProposerJournal(); state.verdictCursor = verdictHead;
   for (const message of proposals) { const envelope = proposalFromMessage(message.messageBase64); if (envelope !== null) state.requestCursor = Math.max(state.requestCursor, envelope.requestSeq); }
   await journal.save(state);
 }
@@ -43,7 +46,7 @@ export async function runProposer(configPath: string, log: (message: string) => 
   const config = parseConfig(await readFile(configPath, "utf8")); const operatorId = process.env.HEDERA_OPERATOR_ID; const operatorKey = process.env.HEDERA_OPERATOR_KEY;
   if (operatorId === undefined || operatorKey === undefined) { log("proposer operator environment is missing"); process.exitCode = 1; return; }
   const { client, key } = createTestnetProposerClient(operatorId, operatorKey); const mirror = new MirrorClient(config.mirrorUrl); const names = new EnsNameService(config.ensRpcUrl);
-  const gate = await startup(config, { names, mirror, proposerPublicKey: key.publicKey.toStringRaw(), log });
+  const gate = await startup(config, { names, mirror, proposerPublicKey: key.publicKey.toStringRaw(), operatorAccountId: operatorId, log });
   if (!gate.ok) { process.exitCode = 1; return; }
   const journal = new FileProposerJournal(`${config.dataDir}/proposer-journal.json`); await initializeJournal(journal, mirror, config);
   const lock = await acquireLock(config.dataDir, log); const stop = (signal: NodeJS.Signals): void => { void releaseLock(lock).then(() => process.exit(0)).catch(() => { log(`failed to remove proposer lock on ${signal}`); process.exit(1); }); };

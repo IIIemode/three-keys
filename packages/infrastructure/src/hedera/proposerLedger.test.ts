@@ -4,13 +4,19 @@ import { describe, expect, it } from "vitest";
 import { bodyHash, evaluatePolicy, type PolicyConfig } from "@three-keys/domain";
 import type { MirrorSchedule } from "@three-keys/application";
 import { toScheduledSwapBody } from "./scheduleDecoder.js";
-import { HederaProposerLedger } from "./proposerLedger.js";
+import { HederaProposerLedger, scheduleDeleteReceiptStatus } from "./proposerLedger.js";
 
 const requireFromSdk = createRequire(createRequire(import.meta.url).resolve("@hiero-ledger/sdk"));
 const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: any };
 const raw = JSON.parse(readFileSync(new URL("./__fixtures__/schedule-0.0.11716779.json", import.meta.url), "utf8")) as Record<string, any>;
 
 describe("HederaProposerLedger scheduled body", () => {
+  it("returns a non-success ScheduleDelete receipt status without SDK validation throwing", async () => {
+    const calls: boolean[] = [];
+    const response = { getReceiptQuery: () => ({ setValidateStatus: (value: boolean) => { calls.push(value); return { execute: async () => ({ status: { toString: () => "SCHEDULE_ALREADY_DELETED" } }) }; } }) };
+    await expect(scheduleDeleteReceiptStatus(response as never, undefined as never)).resolves.toBe("SCHEDULE_ALREADY_DELETED");
+    expect(calls).toEqual([false]);
+  });
   it("round-trips proposer params through calldata and the real scheduled-body decoder into shared policy", () => {
     const policy: PolicyConfig = { treasuryAccountId: "0.0.11716692", treasuryEvmAddress: "0x0000000000000000000000000000000000b2c854", routerEvmAddress: "0x0000000000000000000000000000000000004b40", swapSelector: "0x7ff36ab5", whbarEvmAddress: "0x0000000000000000000000000000000000003ad2", tokenEvmAddress: { USDC: "0x0000000000000000000000000000000000001549", SAUCE: "0x0000000000000000000000000000000000001549" }, perPitchCapTinybar: 1_000_000_000n, dailyCapTinybar: 10_000_000_000n, maxSlippageBps: 200, maxQuoteAgeMs: 60_000, maxDeadlineWindowSec: 900, maxGas: 300_000n, maxTxFeeTinybar: 200_000_000n, maxPegDeviationBps: 50, maxPegAgeMs: 120_000, maxScheduleLifetimeSec: 600 };
     const calldata = new HederaProposerLedger(undefined as never, "0.0.8", undefined as never, "0.0.19264", "0.0.2").buildSwapCalldata({ amountOutMin: 990n, path: [policy.whbarEvmAddress, policy.tokenEvmAddress.USDC], recipient: policy.treasuryEvmAddress, deadlineSec: 1_540n });

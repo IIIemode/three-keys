@@ -2,7 +2,7 @@
 //
 //   node --env-file="$HOME/.config/ethglobal/hedera.env" scripts/setup/hedera.ts
 //
-// Needs HEDERA_ACCOUNT_ID and HEDERA_PRIVATE_KEY (the operator = proposer) in the environment.
+// Needs HEDERA_OPERATOR_ID and HEDERA_OPERATOR_KEY (the operator = proposer) in the environment.
 // Never opens an agent Hedera key: an AccountCreate with a public key needs no signature of that key.
 // Creates only what deploy/testnet.json does not list yet and writes the file after each creation.
 import { readFileSync } from "node:fs";
@@ -41,9 +41,9 @@ async function balanceTinybar(account: string): Promise<bigint> {
 
 // ---- step 0: preconditions -------------------------------------------------------------------------------
 
-if (process.env.HEDERA_ACCOUNT_ID !== OPERATOR) fail(`HEDERA_ACCOUNT_ID must be ${OPERATOR}`);
-if (!process.env.HEDERA_PRIVATE_KEY) fail("HEDERA_PRIVATE_KEY is not set (use node --env-file)");
-const operatorKey = parseOperatorKey(process.env.HEDERA_PRIVATE_KEY);
+if (process.env.HEDERA_OPERATOR_ID !== OPERATOR) fail(`HEDERA_OPERATOR_ID must be ${OPERATOR}`);
+if (!process.env.HEDERA_OPERATOR_KEY) fail("HEDERA_OPERATOR_KEY is not set (use node --env-file)");
+const operatorKey = parseOperatorKey(process.env.HEDERA_OPERATOR_KEY);
 const operatorPublicKey: string = operatorKey.publicKey.toStringRaw().toLowerCase();
 
 const operatorAccount = (await mirror(`/api/v1/accounts/${OPERATOR}`)).body;

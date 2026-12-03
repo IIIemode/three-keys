@@ -5,6 +5,10 @@ export function signerStatusMeansSigned(status: string): boolean {
   return status === "SUCCESS" || status === "NO_NEW_VALID_SIGNATURES" || status === "SCHEDULE_ALREADY_EXECUTED";
 }
 
+export async function receiptStatusWithoutValidation(response: { getReceiptQuery(client: Client): { setValidateStatus(validate: boolean): { execute(client: Client): Promise<{ status: { toString(): string } }> } } }, client: Client): Promise<string> {
+  return (await response.getReceiptQuery(client).setValidateStatus(false).execute(client)).status.toString();
+}
+
 /** Parses externally loaded key text; this adapter deliberately performs no file I/O. */
 export function createTestnetAgentClient(feeAccountId: string, keyText: string): { client: Client; key: PrivateKey } {
   try {
@@ -26,7 +30,6 @@ export class HederaScheduleSigner implements SignerPort {
     const tx = await new ScheduleSignTransaction().setScheduleId(ScheduleId.fromString(scheduleId)).freezeWith(this.client);
     await tx.sign(this.key);
     const response = await tx.execute(this.client);
-    const receipt = await response.getReceipt(this.client);
-    return { status: receipt.status.toString() };
+    return { status: await receiptStatusWithoutValidation(response, this.client) };
   }
 }

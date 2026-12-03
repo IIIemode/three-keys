@@ -34,7 +34,9 @@ export interface MirrorPort {
   accountKey(accountId: string): Promise<TreasuryKey | null>;
   topicSubmitKey(topicId: string): Promise<string | null>;
   topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]>;
+  topicHeadSequence(topicId: string): Promise<number>;
   topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null>;
+  payerWasCreatedBy(payerAccountId: string, sponsorAccountId: string): Promise<boolean>;
   transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null>;
   scheduledInnerResult(transactionId: string): Promise<string | null>;
   latestTransactionTimestamp(): Promise<bigint>;
@@ -137,7 +139,10 @@ export type ProposalRecord = {
   verdictsFrom?: number; reasons?: string[]; outcome?: string;
 };
 export type ProposalSkip = { requestSeq: number; reason: string; atMs: number };
-export type ProposerJournal = { requestCursor: number; verdictCursor: number; proposals: ProposalRecord[]; skips: ProposalSkip[] };
+export type ProposerJournal = {
+  requestCursor: number; verdictCursor: number; proposals: ProposalRecord[]; skips: ProposalSkip[];
+  skipCount: number; sponsoredPayers: string[];
+};
 
 export interface ProposerJournalPort {
   load(): Promise<ProposerJournal | null>;
