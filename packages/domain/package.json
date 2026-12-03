@@ -1,0 +1,13 @@
+{
+  "name": "@three-keys/domain",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pure core of Three Keys: policy, peg guard, verdict parsing, quorum, canonical hash. No I/O.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.4.0"
+  }
+}
