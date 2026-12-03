@@ -1,0 +1,8 @@
+{
+  "name": "@three-keys/proposer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "tsx src/main.ts" },
+  "dependencies": { "@three-keys/application": "workspace:*", "@three-keys/domain": "workspace:*", "@three-keys/infrastructure": "workspace:*" }
+}

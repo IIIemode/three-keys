@@ -18,7 +18,7 @@ function parseJson(base64: string): unknown | null {
   }
 }
 
-function proposalFromMessage(messageBase64: string): ProposalEnvelope | null {
+export function proposalFromMessage(messageBase64: string): ProposalEnvelope | null {
   const value = parseJson(messageBase64);
   if (typeof value !== "object" || value === null) return null;
   const envelope = value as { v?: unknown; pitchId?: unknown; scheduleId?: unknown; bodyHash?: unknown; requestSeq?: unknown };

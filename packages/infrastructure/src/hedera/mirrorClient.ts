@@ -37,7 +37,7 @@ function topicMessage(value: Json): TopicMessage {
   if (typeof value.payer_account_id !== "string" || value.payer_account_id === "") throw new Error("mirror topic payer account is invalid");
   if (typeof value.message !== "string") throw new Error("mirror topic message is invalid");
   const chunk = value.chunk_info;
-  const chunkTotal = chunk === undefined ? 1 : typeof chunk === "object" && chunk !== null && Number.isSafeInteger(chunk.total) && chunk.total > 0 ? chunk.total : null;
+  const chunkTotal = chunk == null ? 1 : typeof chunk === "object" && Number.isSafeInteger(chunk.total) && chunk.total > 0 ? chunk.total : null;
   if (chunkTotal === null) throw new Error("mirror topic chunk info is invalid");
   return { sequenceNumber: value.sequence_number, consensusTimestamp: value.consensus_timestamp, payerAccountId: value.payer_account_id, messageBase64: value.message, chunkTotal };
 }
@@ -163,7 +163,7 @@ export class MirrorClient implements MirrorPort {
 
   async treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint> {
     const from = nowSec - 86_400n;
-    const transactions = await this.pages(`/api/v1/transactions?account.id=${encodeURIComponent(treasuryId)}&timestamp=gte:${from}&limit=100&order=asc`, "transactions");
+    const transactions = await this.pages(`/api/v1/transactions?account.id=${encodeURIComponent(treasuryId)}&timestamp=gte:${from}&type=debit&result=success&limit=100&order=asc`, "transactions");
     let total = 0n;
     for (const transaction of transactions) {
       const timestamp = consensusSec(transaction.consensus_timestamp);
@@ -236,5 +236,50 @@ export class MirrorClient implements MirrorPort {
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return topicMessage(body);
+  }
+
+  async transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null> {
+    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(transactionId)}`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (response.status === 404) return null;
+    const body = await response.json() as Json;
+    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const transactions = array(body.transactions, "transactions");
+    const create = transactions.find((transaction) => transaction.name === "SCHEDULECREATE" && transaction.scheduled === false && (transaction.nonce === undefined || transaction.nonce === 0));
+    if (create === undefined || typeof create.result !== "string") throw new Error("mirror schedule create transaction is invalid");
+    return { result: create.result, scheduleId: typeof create.entity_id === "string" ? create.entity_id : null, consensusTimestamp: typeof create.consensus_timestamp === "string" ? create.consensus_timestamp : null };
+  }
+
+  async scheduledInnerResult(transactionId: string): Promise<string | null> {
+    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(transactionId)}?scheduled=true`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (response.status === 404) return null;
+    const body = await response.json() as Json;
+    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const transactions = array(body.transactions, "transactions");
+    if (transactions.length === 0) return null;
+    const transaction = transactions[0]!;
+    if (transaction.name !== "CONTRACTCALL" || transaction.scheduled !== true || typeof transaction.result !== "string") throw new Error("mirror scheduled transaction is invalid");
+    return transaction.result;
+  }
+
+  async latestTransactionTimestamp(): Promise<bigint> {
+    const { body } = await this.json("/api/v1/transactions?limit=1&order=desc");
+    const transactions = array(body.transactions, "transactions");
+    if (transactions.length !== 1) throw new Error("mirror latest transaction is missing");
+    return consensusSec(transactions[0]!.consensus_timestamp);
+  }
+
+  async simulateContractCall(input: { from: string; to: string; valueTinybar: bigint; data: string }): Promise<{ ok: true } | { ok: false; reason: string }> {
+    const response = await this.request(url(this.base, "/api/v1/contracts/call"), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ from: input.from, to: input.to, value: input.valueTinybar.toString(), data: input.data, block: "latest" }), signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    const body = await response.json() as Json;
+    if (response.status === 400) {
+      const messages = body._status?.messages;
+      const reason = Array.isArray(messages) && typeof messages[0]?.message === "string" ? messages[0].message : "contract revert";
+      return { ok: false, reason };
+    }
+    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    return { ok: true };
   }
 }

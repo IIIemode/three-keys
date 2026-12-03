@@ -37,6 +37,10 @@ describe("MirrorClient", () => {
     await expect(client.topicMessage("0.0.1", 1)).resolves.toBeNull();
     await expect(client.topicMessage("0.0.1", 2)).rejects.toThrow("mirror 503");
   });
+  it("treats a null request-topic chunk_info as one chunk", async () => {
+    const client = new MirrorClient("https://mirror.example", (async () => response({ sequence_number: 1, consensus_timestamp: "1.0", payer_account_id: "0.0.7", message: "e30=", chunk_info: null })) as typeof fetch);
+    await expect(client.topicMessage("0.0.1", 1)).resolves.toMatchObject({ chunkTotal: 1 });
+  });
 
   it("rejects malformed topic lists and times out topic reads", async () => {
     const malformed = new MirrorClient("https://mirror.example", (async () => response({ messages: {} })) as typeof fetch);
@@ -95,13 +99,28 @@ describe("MirrorClient", () => {
   });
 
   it("sums only successful rolling-window debits from the treasury", async () => {
-    const request = async () => response({ transactions: [
+    let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ transactions: [
       { result: "SUCCESS", consensus_timestamp: "100000.1", transfers: [{ account: "0.0.7", amount: -12 }, { account: "0.0.8", amount: 12 }] },
       { result: "SUCCESS", consensus_timestamp: "100000.2", transfers: [{ account: "0.0.7", amount: 9 }] },
       { result: "FAIL_INVALID", consensus_timestamp: "100000.3", transfers: [{ account: "0.0.7", amount: -100 }] },
       { result: "SUCCESS", consensus_timestamp: "13599.9", transfers: [{ account: "0.0.7", amount: -200 }] },
-    ], links: { next: null } });
+    ], links: { next: null } }); };
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).treasuryOutflowLast24hTinybar("0.0.7", 100000n)).resolves.toBe(12n);
+    expect(seen).toContain("type=debit"); expect(seen).toContain("result=success");
+  });
+
+  it("finds the create receipt by transaction id and ignores scheduled children", async () => {
+    const request = async () => response({ transactions: [
+      { name: "CONTRACTCALL", scheduled: true, result: "SUCCESS", entity_id: "0.0.1" },
+      { name: "SCHEDULECREATE", scheduled: false, nonce: 0, result: "SUCCESS", entity_id: "0.0.11", consensus_timestamp: "100.2" },
+    ] });
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).transactionById("0.0.8-100-1")).resolves.toEqual({ result: "SUCCESS", scheduleId: "0.0.11", consensusTimestamp: "100.2" });
+  });
+  it("returns a typed simulation revert for HTTP 400 and throws transport failures", async () => {
+    const reverted = new MirrorClient("https://mirror.example", (async () => response({ _status: { messages: [{ message: "CONTRACT_REVERT_EXECUTED" }] } }, 400)) as typeof fetch);
+    await expect(reverted.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 1n, data: "0x00" })).resolves.toEqual({ ok: false, reason: "CONTRACT_REVERT_EXECUTED" });
+    const unavailable = new MirrorClient("https://mirror.example", (async () => response({}, 503)) as typeof fetch);
+    await expect(unavailable.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 1n, data: "0x00" })).rejects.toThrow("mirror 503");
   });
 
   it("returns null for an EVM address that the mirror has not created", async () => {

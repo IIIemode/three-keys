@@ -35,6 +35,10 @@ export interface MirrorPort {
   topicSubmitKey(topicId: string): Promise<string | null>;
   topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]>;
   topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null>;
+  transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null>;
+  scheduledInnerResult(transactionId: string): Promise<string | null>;
+  latestTransactionTimestamp(): Promise<bigint>;
+  simulateContractCall(input: { from: string; to: string; valueTinybar: bigint; data: string }): Promise<{ ok: true } | { ok: false; reason: string }>;
 }
 
 export interface DexPort {
@@ -123,4 +127,31 @@ export interface SignerPort {
 export interface CursorStorePort {
   get(): Promise<number>;
   set(sequenceNumber: number): Promise<void>;
+}
+
+export type ProposalState = "creating" | "created" | "published" | "selfRejected" | "rejected" | "executed" | "expired" | "failed";
+export type ProposalRecord = {
+  pitchId: string; requestSeq: number; requestPayer: string; amountTinybar: bigint; target: SwapTarget;
+  createdAtMs: number; validStartSec: bigint; transactionId?: string; scheduleId?: string;
+  expirationSec?: bigint; body?: ScheduledSwapBody; bodyHash?: string; state: ProposalState;
+  verdictsFrom?: number; reasons?: string[]; outcome?: string;
+};
+export type ProposalSkip = { requestSeq: number; reason: string; atMs: number };
+export type ProposerJournal = { requestCursor: number; verdictCursor: number; proposals: ProposalRecord[]; skips: ProposalSkip[] };
+
+export interface ProposerJournalPort {
+  load(): Promise<ProposerJournal | null>;
+  save(journal: ProposerJournal): Promise<void>;
+}
+
+export interface ProposerLedgerPort {
+  newTransactionId(): string;
+  buildSwapCalldata(input: { amountOutMin: bigint; path: string[]; recipient: string; deadlineSec: bigint }): string;
+  createSwapSchedule(transactionId: string, params: { payerAccountId: string; scheduleMemo: string; expirationSec: bigint; gas: bigint; payableTinybar: bigint; maxTransactionFeeTinybar: bigint; calldata: string }): Promise<{ scheduleId: string }>;
+  deleteSchedule(scheduleId: string): Promise<{ status: string }>;
+  publishProposal(json: string): Promise<void>;
+}
+
+export interface VerdictVerifierPort {
+  verify(publicKeyHex: string, payloadJson: string, signatureHex: string): boolean;
 }
