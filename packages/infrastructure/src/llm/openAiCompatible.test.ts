@@ -27,4 +27,10 @@ describe("OpenAiCompatibleLlm", () => {
     const llm = new OpenAiCompatibleLlm(c, (async () => { called = true; return new Response(); }) as typeof fetch, () => new Date("2026-12-03T12:00:00Z"));
     await expect(llm.complete({ system: "s", user: "u" })).resolves.toBeNull(); expect(called).toBe(false);
   });
+  it("sends the configured max_tokens to the provider", async () => {
+    const c = await config({ maxTokens: 8_123 }); let requestBody = "";
+    const request = async (_url: string | URL | Request, init?: RequestInit) => { requestBody = String(init?.body); return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] })); };
+    await new OpenAiCompatibleLlm(c, request as typeof fetch).complete({ system: "s", user: "u" });
+    expect(JSON.parse(requestBody).max_tokens).toBe(8_123);
+  });
 });

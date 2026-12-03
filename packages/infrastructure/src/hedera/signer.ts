@@ -7,9 +7,13 @@ export function signerStatusMeansSigned(status: string): boolean {
 
 /** Parses externally loaded key text; this adapter deliberately performs no file I/O. */
 export function createTestnetAgentClient(feeAccountId: string, keyText: string): { client: Client; key: PrivateKey } {
-  const raw = keyText.trim().replace(/^0x/i, "");
-  const key = /^[0-9a-f]{64}$/i.test(raw) ? PrivateKey.fromStringECDSA(raw) : PrivateKey.fromStringDer(raw);
-  return { client: Client.forTestnet().setOperator(AccountId.fromString(feeAccountId), key), key };
+  try {
+    const raw = keyText.trim().replace(/^0x/i, "");
+    const key = /^[0-9a-f]{64}$/i.test(raw) ? PrivateKey.fromStringECDSA(raw) : PrivateKey.fromStringDer(raw);
+    return { client: Client.forTestnet().setOperator(AccountId.fromString(feeAccountId), key), key };
+  } catch {
+    throw new Error("agent key file is not a valid ECDSA key");
+  }
 }
 
 /** Signs once with this worker's own fee account and key; key material is injected, never read. */
