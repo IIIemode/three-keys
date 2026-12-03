@@ -1,0 +1,10 @@
+{
+  "name": "@three-keys/spikes",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway probes from the first hours (S1-S5 in specs/three-keys.md section 9). Never imported by packages.",
+  "dependencies": {
+    "@hiero-ledger/sdk": "^2.91.0",
+    "viem": "^2.58.8"
+  }
+}
