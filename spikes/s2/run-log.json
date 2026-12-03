@@ -1,0 +1,155 @@
+{
+  "treasury": "0.0.11716692",
+  "amountHbar": 2,
+  "quote": {
+    "amountIn": "200000000",
+    "quotedOut": "5036768",
+    "amountOutMin": "4936032",
+    "slippageBps": "200",
+    "deadline": "1796320767",
+    "source": "mirror POST /api/v1/contracts/call router.getAmountsOut"
+  },
+  "gas": {
+    "estimate": "158524",
+    "limit": "400000"
+  },
+  "schedule": {
+    "memo": "s2-swap-mx7unbq7",
+    "scheduleId": "0.0.11716779",
+    "createStatus": "SUCCESS",
+    "createTx": "0.0.11597533@1796320165.480017248",
+    "scheduledTxId": "0.0.11597533@1796320165.480017248?scheduled",
+    "expiresAt": "2026-12-03T17:59:28.666Z"
+  },
+  "decoded": {
+    "scheduleId": "0.0.11716779",
+    "payerAccountId": "0.0.11716692",
+    "creatorAccountId": "0.0.11597533",
+    "scheduleMemo": "s2-swap-mx7unbq7",
+    "adminKey": {
+      "type": "ECDSA_SECP256K1",
+      "key": "024fe22b1c40ea971b99cd27276af5e35fd013311679b30fbf4e477a09dec5aee6"
+    },
+    "expirationTime": "1796320768.666000000",
+    "waitForExpiry": false,
+    "executedTimestamp": null,
+    "deleted": false,
+    "signaturePrefixes": [
+      "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m"
+    ],
+    "body": {
+      "kind": "contractCall",
+      "maxTransactionFeeTinybar": "200000000",
+      "innerMemo": "",
+      "maxCustomFees": 0,
+      "contractCall": {
+        "contractId": "0.0.19264",
+        "contractEvmAddress": null,
+        "gas": "400000",
+        "payableTinybar": "200000000",
+        "selector": "0x7ff36ab5",
+        "functionParametersHex": "0x7ff36ab500000000000000000000000000000000000000000000000000000000004b516000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000b2c854000000000000000000000000000000000000000000000000000000006b11adff00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000003ad20000000000000000000000000000000000000000000000000000000000001549",
+        "functionName": "swapExactETHForTokens",
+        "args": {
+          "amountOutMin": "4936032",
+          "path": [
+            "0x0000000000000000000000000000000000003ad2",
+            "0x0000000000000000000000000000000000001549"
+          ],
+          "pathEntityIds": [
+            "0.0.15058",
+            "0.0.5449"
+          ],
+          "to": "0x0000000000000000000000000000000000b2c854",
+          "toEntityId": "0.0.11716692",
+          "deadline": "1796320767"
+        },
+        "abiError": null
+      }
+    }
+  },
+  "fieldCheck": {
+    "payerAccountId": true,
+    "scheduleMemo": true,
+    "kind": true,
+    "contractId": true,
+    "selector": true,
+    "functionName": true,
+    "path": true,
+    "to": true,
+    "toEntityId": true,
+    "payableTinybar": true,
+    "amountOutMin": true,
+    "deadline": true,
+    "gas": true,
+    "adminKey": true,
+    "expirationSeconds": true
+  },
+  "decoderPass": true,
+  "signA": {
+    "status": "SUCCESS",
+    "txId": "0.0.11597533@1796320165.936986849"
+  },
+  "mirrorAfterA": {
+    "executed_timestamp": null,
+    "signatures": 3
+  },
+  "signB": {
+    "status": "SUCCESS",
+    "txId": "0.0.11597533@1796320171.543501438"
+  },
+  "executedTimestamp": "1796320178.114330947",
+  "signBToMirrorExecutedMs": 4769,
+  "innerTx": {
+    "name": "CONTRACTCALL",
+    "result": "SUCCESS",
+    "scheduled": true,
+    "consensus_timestamp": "1796320178.114330947",
+    "charged_tx_fee": 65200000,
+    "transfers": [
+      {
+        "account": "0.0.802",
+        "amount": 65200000,
+        "is_approval": false
+      },
+      {
+        "account": "0.0.15057",
+        "amount": 200000000,
+        "is_approval": false
+      },
+      {
+        "account": "0.0.11716692",
+        "amount": -265200000,
+        "is_approval": false
+      }
+    ],
+    "token_transfers": []
+  },
+  "contractResult": {
+    "result": "SUCCESS",
+    "status": "0x1",
+    "error_message": null,
+    "gas_used": 143721,
+    "gas_limit": 400000,
+    "gas_consumed": 143721,
+    "amount": 200000000,
+    "from": "0x0000000000000000000000000000000000b0f6dd",
+    "to": "0x0000000000000000000000000000000000004b40",
+    "function_parameters_match": true
+  },
+  "balances": {
+    "before": {
+      "tinybar": 9720000000,
+      "usdc": 0,
+      "timestamp": "1796320046.953243749"
+    },
+    "after": {
+      "tinybar": 9454800000,
+      "usdc": 5036768,
+      "timestamp": "1796320178.114330947"
+    },
+    "usdcDelta": 5036768,
+    "tinybarDelta": -265200000
+  },
+  "pass": true
+}
