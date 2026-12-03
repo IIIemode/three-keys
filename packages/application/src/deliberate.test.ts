@@ -68,6 +68,7 @@ describe("Deliberate", () => {
     const f = fixture(); f.setPeg({ ...validInput().peg!, spotAmountOut: 1_010_000n });
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body) });
     expect(result.vote).toBe("no"); expect(f.calls).not.toContain("sign");
+    expect(f.calls.filter((c) => c === "publish")).toHaveLength(1); // the sign-time SCHEDULE_STATE "no" is published
   });
   it("wiring mutant: removing decide call makes stale fresh quote test red", async () => {
     const f = fixture(); let quoteCalls = 0;

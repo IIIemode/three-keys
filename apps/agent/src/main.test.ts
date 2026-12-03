@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { NameServicePort, MirrorPort } from "@three-keys/application";
 import type { PolicyConfig } from "@three-keys/domain";
-import { acquireLock, pollLoop, releaseLock, startup } from "./main.js";
+import { acquireLock, pollLoop, releaseLock, startup, takeOverStaleLock } from "./main.js";
 
 const key = (n: string) => `02${n.repeat(64)}`;
 const address = (n: string) => `0x${n.repeat(40)}`;
@@ -38,6 +38,29 @@ describe("agent startup", () => {
     const logs: string[] = []; const path = await acquireLock(dir, (line) => logs.push(line), { pid: 456, kill: () => { const error = Object.assign(new Error("dead"), { code: "ESRCH" }); throw error; } });
     expect(await readFile(path, "utf8")).toBe("456\n"); expect(logs).toEqual([expect.stringContaining("taking over")]);
     await releaseLock(path);
+  });
+  it("refuses a takeover when the lock was replaced by a live worker after the stale read, and restores that lock", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-lock-")); const lock = join(dir, "worker.lock");
+    await writeFile(lock, "1001\n"); // worker A replaced the stale "999" lock after we read it
+    await expect(takeOverStaleLock(lock, "999")).rejects.toThrow("agent worker lock already exists");
+    expect(await readFile(lock, "utf8")).toBe("1001\n");
+  });
+  it("refuses a takeover when the stale lock already vanished (another worker took it over)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-lock-"));
+    await expect(takeOverStaleLock(join(dir, "worker.lock"), "999")).rejects.toThrow("agent worker lock already exists");
+  });
+  it("starts when ENS, config and the treasury key all agree", async () => {
+    const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
+    expect(await startup({ policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror: matching, log: () => {} })).toEqual({ ok: true });
+  });
+  it("refuses when the ENS treasury record names another account even if the keys match", async () => {
+    const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
+    const otherTreasury: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), treasuryAccountId: "0.0.998" }) };
+    expect((await startup({ policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: otherTreasury, mirror: matching, log: () => {} })).reason).toBe("committee");
+  });
+  it("refuses a worker treasury id that differs from the policy even when its long-zero address is consistent", async () => {
+    const policy = { ...config, treasuryAccountId: "0.0.999", treasuryEvmAddress: `0x${"0".repeat(37)}3e6` }; // long-zero of 0.0.998
+    expect((await startup({ policy, parentEnsName: "threekeys.eth", treasuryId: "0.0.998", topics }, { names, mirror, log: () => {} })).reason).toBe("config");
   });
   it("runs polling iterations single-flight", async () => {
     let runs = 0; let active = 0; let maxActive = 0;

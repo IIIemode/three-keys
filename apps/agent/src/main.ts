@@ -1,4 +1,5 @@
-import { open, readFile, unlink } from "node:fs/promises";
+import { link, open, readFile, rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type MirrorPort, type NameServicePort } from "@three-keys/application";
 import { parsePitch, validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
@@ -64,20 +65,42 @@ function isDeadPid(pid: number, processControl: LockProcess): boolean {
   catch (error: unknown) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
 }
 
+const LOCK_EXISTS = "agent worker lock already exists";
+
+/**
+ * Removes a stale lock atomically: the lock is renamed away first and its content re-read from the renamed file.
+ * If another worker replaced the lock between our read and the rename, the renamed file holds a different pid:
+ * it is linked back (fails if a newer lock already exists) and we refuse. Two workers can never both proceed.
+ */
+export async function takeOverStaleLock(path: string, stalePidText: string): Promise<void> {
+  const aside = `${path}.stale-${randomUUID()}`;
+  try { await rename(path, aside); } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(LOCK_EXISTS); // someone else took it over first
+    throw error;
+  }
+  const moved = (await readFile(aside, "utf8")).trim();
+  if (moved !== stalePidText) {
+    await link(aside, path).catch(() => {});
+    await unlink(aside);
+    throw new Error(LOCK_EXISTS);
+  }
+  await unlink(aside);
+}
+
 export async function acquireLock(dataDir: string, log: (message: string) => void, processControl: LockProcess = process): Promise<string> {
   const path = `${dataDir}/worker.lock`;
-  try {
-    const existing = (await readFile(path, "utf8")).trim();
+  let existing: string | null = null;
+  try { existing = (await readFile(path, "utf8")).trim(); } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existing !== null) {
     const pid = Number(existing);
-    if (!Number.isSafeInteger(pid) || pid <= 0 || !isDeadPid(pid, processControl)) throw new Error("agent worker lock already exists");
-    await unlink(path);
+    if (!/^[1-9][0-9]*$/.test(existing) || !Number.isSafeInteger(pid) || !isDeadPid(pid, processControl)) throw new Error(LOCK_EXISTS);
+    await takeOverStaleLock(path, existing);
     log(`stale agent worker lock from pid ${pid}; taking over`);
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as Error).message === "agent worker lock already exists") throw error;
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as Error).message !== "agent worker lock already exists") throw error;
   }
   const lock = await open(path, "wx", 0o600).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("agent worker lock already exists");
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(LOCK_EXISTS);
     throw error;
   });
   try {
