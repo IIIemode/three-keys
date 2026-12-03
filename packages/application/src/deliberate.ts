@@ -90,9 +90,17 @@ export class Deliberate {
     await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId: input.pitch.pitchId, scheduleId: body.scheduleId, bodyHash: bodyHash(body), vote, reasons: reasons.slice(0, 3), atMs });
   }
 
-  async rejectRequest(pitchId: string, scheduleId: string): Promise<void> {
+  /**
+   * Refuses a proposal whose visitor request is missing or invalid. The verdict carries the proposal envelope's
+   * bodyHash so the proposer's tally counts it against that schedule (two such "no" delete it in seconds).
+   * A pitch or schedule already decided is a replay: nothing is written or published again, so a publish
+   * failure after markFinal never turns into an endless retry of the same proposal.
+   */
+  async rejectRequest(pitchId: string, scheduleId: string, envelopeBodyHash: string): Promise<void> {
+    const existing = await this.deps.decisions.list();
+    if (existing.some((d) => d.pitchId === pitchId || d.scheduleId === scheduleId)) return;
     await this.deps.decisions.markFinal(pitchId, scheduleId, "no");
-    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: "", vote: "no", reasons: ["REQUEST"], atMs: this.deps.clock.nowMs() });
+    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: envelopeBodyHash, vote: "no", reasons: ["REQUEST"], atMs: this.deps.clock.nowMs() });
   }
 
   async run(input: DeliberateInput): Promise<DeliberateResult> {
@@ -104,9 +112,9 @@ export class Deliberate {
     const decoded = this.deps.decoder.decode(schedule);
     if ("error" in decoded) {
       await this.deps.decisions.markFinal(input.pitch.pitchId, input.scheduleId, "no");
-      // There is no decoded body to hash on this refusal. The empty hash makes
-      // that absence explicit; normal verdicts always hash the decoded body.
-      await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId: input.pitch.pitchId, scheduleId: input.scheduleId, bodyHash: "", vote: "no", reasons: ["DECODE"], atMs: this.deps.clock.nowMs() });
+      // There is no decoded body to hash: the refusal carries the proposal envelope hash so the
+      // proposer tally counts it against this schedule; normal verdicts always hash the decoded body.
+      await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId: input.pitch.pitchId, scheduleId: input.scheduleId, bodyHash: input.envelopeBodyHash, vote: "no", reasons: ["DECODE"], atMs: this.deps.clock.nowMs() });
       return { vote: "no", signed: false, reasons: ["DECODE"], violations: ["DECODE"] };
     }
     const body = decoded.body;

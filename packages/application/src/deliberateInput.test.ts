@@ -19,7 +19,7 @@ describe("buildDeliberateInput", () => {
     ["mismatched", async () => request("pitch-0002")],
     ["unparsable", async () => ({ ...request(), messageBase64: "not-json" })],
   ])("rejects a %s request with the proposal identifiers", async (_name, topicMessage) => {
-    await expect(buildDeliberateInput(envelope, { topicMessage }, "0.0.1")).resolves.toEqual({ reject: "REQUEST", pitchId: "pitch-0001", scheduleId: "0.0.123" });
+    await expect(buildDeliberateInput(envelope, { topicMessage }, "0.0.1")).resolves.toEqual({ reject: "REQUEST", pitchId: "pitch-0001", scheduleId: "0.0.123", envelopeBodyHash: "a".repeat(64) });
   });
 
   it("skips an invalid proposal envelope without inventing identifiers", async () => {

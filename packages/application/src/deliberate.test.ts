@@ -145,15 +145,23 @@ describe("Deliberate", () => {
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: "wrong-envelope-hash", visitorAccountId: "0.0.777" });
     expect(result.violations).toEqual(["DECODE"]);
     expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
-    expect(verdicts).toMatchObject([{ vote: "no", reasons: ["DECODE"] }]);
+    expect(verdicts).toMatchObject([{ vote: "no", reasons: ["DECODE"], bodyHash: "wrong-envelope-hash" }]);
     expect(f.calls).not.toContain("sign");
   });
-  it("publishes a final REQUEST refusal without a body hash", async () => {
+  it("publishes a final REQUEST refusal carrying the proposal envelope hash so the tally counts it", async () => {
     const f = fixture(); const verdicts: unknown[] = [];
     f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
-    await new Deliberate(f.deps).rejectRequest("pitch-request", "0.0.987");
+    await new Deliberate(f.deps).rejectRequest("pitch-request", "0.0.987", "e".repeat(64));
     expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final" }]);
-    expect(verdicts).toEqual([expect.objectContaining({ pitchId: "pitch-request", scheduleId: "0.0.987", bodyHash: "", vote: "no", reasons: ["REQUEST"] })]);
+    expect(verdicts).toEqual([expect.objectContaining({ pitchId: "pitch-request", scheduleId: "0.0.987", bodyHash: "e".repeat(64), vote: "no", reasons: ["REQUEST"] })]);
+  });
+  it("treats a repeated REQUEST refusal after a failed publish as a replay instead of retrying forever", async () => {
+    const f = fixture(); let attempts = 0;
+    f.deps.verdicts.publish = async () => { attempts += 1; throw new Error("hcs down"); };
+    const deliberate = new Deliberate(f.deps);
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).rejects.toThrow("hcs down");
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
+    expect(attempts).toBe(1);
   });
   it("publishes the decoded body hash rather than the proposal envelope hash", async () => {
     const f = fixture(); let publishedHash = "";

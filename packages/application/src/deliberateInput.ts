@@ -6,7 +6,7 @@ type ProposalEnvelope = { v: 1; pitchId: string; scheduleId: string; bodyHash: s
 
 export type DeliberateInputBuild =
   | { input: DeliberateInput }
-  | { reject: "REQUEST"; pitchId: string; scheduleId: string }
+  | { reject: "REQUEST"; pitchId: string; scheduleId: string; envelopeBodyHash: string }
   | { skip: string };
 
 function parseJson(base64: string): unknown | null {
@@ -37,8 +37,8 @@ export async function buildDeliberateInput(envelopeMessage: TopicMessage, mirror
   const envelope = proposalFromMessage(envelopeMessage.messageBase64);
   if (envelope === null) return { skip: "invalid envelope" };
   const request = await mirror.topicMessage(requestsTopicId, envelope.requestSeq);
-  if (request === null) return { reject: "REQUEST", pitchId: envelope.pitchId, scheduleId: envelope.scheduleId };
+  if (request === null) return { reject: "REQUEST", pitchId: envelope.pitchId, scheduleId: envelope.scheduleId, envelopeBodyHash: envelope.bodyHash };
   const resolved = requestPitch(request, envelope.pitchId);
-  if (resolved === null) return { reject: "REQUEST", pitchId: envelope.pitchId, scheduleId: envelope.scheduleId };
+  if (resolved === null) return { reject: "REQUEST", pitchId: envelope.pitchId, scheduleId: envelope.scheduleId, envelopeBodyHash: envelope.bodyHash };
   return { input: { pitch: resolved.pitch, scheduleId: envelope.scheduleId, envelopeBodyHash: envelope.bodyHash, visitorAccountId: resolved.visitorAccountId } };
 }
