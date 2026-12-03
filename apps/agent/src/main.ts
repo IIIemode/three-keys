@@ -1,10 +1,10 @@
 import { link, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type DeliberateDeps, type CursorStorePort, type MirrorPort, type NameServicePort } from "@three-keys/application";
+import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
 
-type AgentConfig = {
+export type AgentConfig = {
   agent: string; dataDir: string; keyPath: string; feeAccountId: string;
   treasuryId: string; proposerAccountId: string; proposerPublicKey: string; parentEnsName: string;
   topics: { requests: string; proposals: string; verdicts: string };
@@ -15,6 +15,19 @@ type AgentConfig = {
 
 export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; agentPublicKey: string; log: (message: string) => void };
 export type StartupResult = { ok: false; reason: string; persona?: undefined } | { ok: true; persona: string; reason?: undefined };
+export type AgentAdapters = {
+  mirror: () => MirrorPort;
+  decoder: () => ScheduleDecoderPort;
+  dex: () => DexPort;
+  market: () => MarketDeskPort;
+  decisions: () => DecisionStorePort;
+  outstanding: () => OutstandingPort;
+  llm: () => LlmPort;
+  verdicts: () => VerdictTopicPort;
+  signer: () => SignerPort;
+  cursor: () => CursorStorePort;
+  clock: () => ClockPort;
+};
 
 function longZeroAddress(accountId: string): string | null {
   const match = /^0\.0\.([0-9]+)$/.exec(accountId);
@@ -130,8 +143,16 @@ export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number)
 }
 
 /** The persona system prompt is the agent's own ENS `agent-context` record verified at startup, never a local file. */
-export function deliberateWithEnsPersona(gate: { persona: string }, deps: Omit<DeliberateDeps, "persona">): Deliberate {
-  return new Deliberate({ ...deps, persona: gate.persona });
+export function composeAgent(config: AgentConfig, gate: Extract<StartupResult, { ok: true }>, adapters: AgentAdapters): { deliberate: Deliberate; cursor: CursorStorePort } {
+  const mirror = adapters.mirror();
+  return {
+    deliberate: new Deliberate({
+      mirror, decoder: adapters.decoder(), dex: adapters.dex(), market: adapters.market(), decisions: adapters.decisions(),
+      outstanding: adapters.outstanding(), llm: adapters.llm(), verdicts: adapters.verdicts(), signer: adapters.signer(), clock: adapters.clock(),
+      config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona,
+    }),
+    cursor: adapters.cursor(),
+  };
 }
 
 export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<MirrorPort, "topicMessagesAfter" | "topicMessage">, deliberate: { run(input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string }): Promise<unknown>; rejectRequest(pitchId: string, scheduleId: string, envelopeBodyHash: string): Promise<void> }, cursor: CursorStorePort, log: (message: string) => void = () => {}): Promise<void> {
@@ -168,16 +189,15 @@ export async function runAgent(configPath: string, log: (message: string) => voi
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const deliberate = deliberateWithEnsPersona(gate, {
-    mirror, decoder: { decode: toScheduledSwapBody },
-    dex: new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
-    market: new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
-    decisions: new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: new FileOutstanding(`${config.dataDir}/outstanding.json`),
-    llm: new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
-    verdicts: new HederaVerdictTopic(client, config.topics.verdicts, key), signer: new HederaScheduleSigner(client, config.feeAccountId, key),
-    clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent,
+  const { deliberate, cursor } = composeAgent(config, gate, {
+    mirror: () => mirror, decoder: () => ({ decode: toScheduledSwapBody }),
+    dex: () => new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
+    market: () => new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
+    decisions: () => new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: () => new FileOutstanding(`${config.dataDir}/outstanding.json`),
+    llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
+    verdicts: () => new HederaVerdictTopic(client, config.topics.verdicts, key), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
+    cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => ({ nowMs: Date.now }),
   });
-  const cursor = new FileCursor(`${config.dataDir}/proposal-cursor.json`);
   await pollLoop(
     async () => { await poll(config, mirror, deliberate, cursor, log).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
     (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
