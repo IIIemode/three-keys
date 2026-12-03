@@ -40,4 +40,4 @@ Testnet only, still never print, log or commit a private key or API key. `.env.e
 
 ## AI disclosure
 
-Runtime prompts will live in `prompts/` (planned, added with the agent workers); how AI was used is in `AI-USAGE.md`; starters and copied code are listed in `BUILD-PROVENANCE.md`.
+Runtime prompts are `prompts/claude-risk-officer.md`, `prompts/gpt-growth-investor.md`, and `prompts/gemini-contrarian-quant.md`; how AI was used is in `AI-USAGE.md`; starters and copied code are listed in `BUILD-PROVENANCE.md`.
