@@ -1,7 +1,14 @@
+import { createRequire } from "node:module";
 import type { MirrorPort, MirrorSchedule, TreasuryKey } from "@three-keys/application";
 
 type Fetch = typeof fetch;
 type Json = Record<string, any>;
+
+const requireFromSdk = createRequire(createRequire(import.meta.url).resolve("@hiero-ledger/sdk"));
+const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: { Key: { decode(bytes: any): any } } };
+const { Reader } = requireFromSdk("protobufjs/minimal.js") as { Reader: { create(bytes: Uint8Array): { discardUnknown: boolean } } };
+
+export type MirrorClientOptions = { timeoutMs?: number; pageLimit?: number };
 
 function sec(value: string | null | undefined): bigint | null {
   if (value == null) return null;
@@ -11,6 +18,17 @@ function sec(value: string | null | undefined): bigint | null {
 
 function url(base: string, next: string): string {
   return next.startsWith("http") ? next : new URL(next, `${base}/`).toString();
+}
+
+function array(value: unknown, name: string): Json[] {
+  if (!Array.isArray(value)) throw new Error(`mirror ${name} is not an array`);
+  return value as Json[];
+}
+
+function consensusSec(value: unknown): bigint {
+  const parsed = typeof value === "string" ? sec(value) : null;
+  if (parsed === null) throw new Error("mirror consensus_timestamp is invalid");
+  return parsed;
 }
 
 function mirrorSchedule(value: Json): MirrorSchedule {
@@ -23,40 +41,82 @@ function mirrorSchedule(value: Json): MirrorSchedule {
     waitForExpiry: value.wait_for_expiry === true,
     executedTimestamp: value.executed_timestamp ?? null,
     deleted: value.deleted === true,
-    signaturePublicKeyPrefixes: (value.signatures ?? []).map((signature: Json) => signature.public_key_prefix),
+    signaturePublicKeyPrefixes: array(value.signatures, "schedule signatures").map((signature) => signature.public_key_prefix),
     transactionBodyBase64: value.transaction_body,
   };
+}
+
+function hasUnknowns(value: any): boolean {
+  return Array.isArray(value?.$unknowns) && value.$unknowns.length > 0;
+}
+
+function compressedSecp256k1(value: any): string {
+  if (value === null || typeof value !== "object" || hasUnknowns(value) || Object.keys(value).some((field) => field !== "ECDSASecp256k1")) {
+    throw new Error("mirror account key contains an unsupported key type");
+  }
+  const bytes = value.ECDSASecp256k1;
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 33 || (bytes[0] !== 2 && bytes[0] !== 3)) {
+    throw new Error("mirror account key contains an unsupported key type");
+  }
+  return Buffer.from(bytes).toString("hex");
+}
+
+function protobufKey(encoded: string): TreasuryKey {
+  if (!/^(?:[0-9a-f]{2})+$/i.test(encoded)) throw new Error("mirror account key protobuf is invalid");
+  const reader = Reader.create(Buffer.from(encoded, "hex"));
+  reader.discardUnknown = false;
+  const key = proto.Key.decode(reader);
+  if (hasUnknowns(key)) throw new Error("mirror account key contains unknown fields");
+  if (key.thresholdKey !== undefined) {
+    const thresholdKey = key.thresholdKey;
+    if (Object.keys(key).some((field) => field !== "thresholdKey") || hasUnknowns(thresholdKey) || !Number.isInteger(thresholdKey.threshold) || thresholdKey.threshold < 1 || thresholdKey.keys === null || typeof thresholdKey.keys !== "object" || hasUnknowns(thresholdKey.keys) || !Array.isArray(thresholdKey.keys.keys)) {
+      throw new Error("mirror account key contains an unsupported key type");
+    }
+    return { kind: "threshold", threshold: thresholdKey.threshold, keys: thresholdKey.keys.keys.map(compressedSecp256k1) };
+  }
+  if (Object.keys(key).some((field) => field !== "ECDSASecp256k1")) throw new Error("mirror account key contains an unsupported key type");
+  return { kind: "single", key: compressedSecp256k1(key) };
 }
 
 export class MirrorClient implements MirrorPort {
   private readonly base: string;
   private readonly request: Fetch;
+  private readonly timeoutMs: number;
+  private readonly pageLimit: number;
 
-  constructor(baseUrl: string, request: Fetch = fetch) {
+  constructor(baseUrl: string, request: Fetch = fetch, options: MirrorClientOptions = {}) {
     this.base = baseUrl.replace(/\/$/, "");
     this.request = request;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
+    this.pageLimit = options.pageLimit ?? 20;
+    if (!Number.isSafeInteger(this.timeoutMs) || this.timeoutMs < 1) throw new Error("mirror timeout must be a positive integer");
+    if (!Number.isSafeInteger(this.pageLimit) || this.pageLimit < 1) throw new Error("mirror page limit must be a positive integer");
   }
 
   private async json(path: string): Promise<{ response: Response; body: Json }> {
-    const response = await this.request(url(this.base, path));
+    const response = await this.request(url(this.base, path), { signal: AbortSignal.timeout(this.timeoutMs) });
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return { response, body };
   }
 
-  private async pages(path: string, key: string): Promise<Json[]> {
+  private async pages(path: string, key: string, stopAt?: (values: Json[]) => boolean): Promise<Json[]> {
     const values: Json[] = [];
     let next: string | null = path;
+    let page = 0;
     while (next !== null) {
+      if (++page > this.pageLimit) throw new Error(`mirror pagination exceeded ${this.pageLimit} pages`);
       const { body } = await this.json(next);
-      values.push(...(body[key] ?? []));
+      const pageValues = array(body[key], key);
+      values.push(...pageValues);
+      if (stopAt?.(pageValues)) break;
       next = body.links?.next ?? null;
     }
     return values;
   }
 
   async getSchedule(scheduleId: string): Promise<MirrorSchedule | null> {
-    const response = await this.request(url(this.base, `/api/v1/schedules/${scheduleId}`));
+    const response = await this.request(url(this.base, `/api/v1/schedules/${scheduleId}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
@@ -66,7 +126,18 @@ export class MirrorClient implements MirrorPort {
   async listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]> {
     // Mirror's account.id filter applies to the creator, not payer. The proposer
     // created these schedules; payer filtering happens locally against treasury.
-    const schedules = await this.pages(`/api/v1/schedules?account.id=${encodeURIComponent(proposerAccountId)}&limit=100&order=asc`, "schedules");
+    const cutoff = nowSec - 3_600n;
+    const schedules = await this.pages(
+      `/api/v1/schedules?account.id=${encodeURIComponent(proposerAccountId)}&limit=100&order=desc`,
+      "schedules",
+      (page) => {
+        let reachedCutoff = false;
+        for (const schedule of page) {
+          if (consensusSec(schedule.consensus_timestamp) < cutoff) reachedCutoff = true;
+        }
+        return reachedCutoff;
+      },
+    );
     return schedules
       .map(mirrorSchedule)
       .filter((schedule) => schedule.payerAccountId === treasuryId && schedule.executedTimestamp === null && !schedule.deleted && schedule.expirationSec !== null && schedule.expirationSec > nowSec)
@@ -78,8 +149,9 @@ export class MirrorClient implements MirrorPort {
     const transactions = await this.pages(`/api/v1/transactions?account.id=${encodeURIComponent(treasuryId)}&timestamp=gte:${from}&limit=100&order=asc`, "transactions");
     let total = 0n;
     for (const transaction of transactions) {
-      if (transaction.result !== "SUCCESS" || sec(transaction.consensus_timestamp) === null || sec(transaction.consensus_timestamp)! < from) continue;
-      for (const transfer of transaction.transfers ?? []) {
+      const timestamp = consensusSec(transaction.consensus_timestamp);
+      if (transaction.result !== "SUCCESS" || timestamp < from) continue;
+      for (const transfer of array(transaction.transfers, "transaction transfers")) {
         if (transfer.account === treasuryId && BigInt(transfer.amount) < 0n) total -= BigInt(transfer.amount);
       }
     }
@@ -87,7 +159,7 @@ export class MirrorClient implements MirrorPort {
   }
 
   async accountIdByEvmAddress(evm: string): Promise<string | null> {
-    const response = await this.request(url(this.base, `/api/v1/accounts/${evm}`));
+    const response = await this.request(url(this.base, `/api/v1/accounts/${evm}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
@@ -98,12 +170,7 @@ export class MirrorClient implements MirrorPort {
     const { body } = await this.json(`/api/v1/accounts/${accountId}`);
     const key = body.key;
     if (key == null) return null;
-    if (key._type === "KEY_LIST") {
-      const keys = (key.keys ?? []).map((entry: Json | string) => typeof entry === "string" ? entry : entry.key).filter((entry: unknown): entry is string => typeof entry === "string");
-      if (!Number.isInteger(key.threshold)) return null;
-      return { kind: "threshold", threshold: key.threshold, keys };
-    }
-    if (typeof key.key !== "string") return null;
-    return { kind: "single", key: key.key };
+    if (key._type !== "ProtobufEncoded" || typeof key.key !== "string") throw new Error("mirror account key is not ProtobufEncoded");
+    return protobufKey(key.key);
   }
 }

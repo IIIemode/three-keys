@@ -1,25 +1,58 @@
+import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { checkCommitteeMatchesTreasury } from "@three-keys/application";
 import { MirrorClient } from "./mirrorClient.js";
 
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }); }
+
+const requireFromSdk = createRequire(createRequire(import.meta.url).resolve("@hiero-ledger/sdk"));
+const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: any };
+const treasuryAccount = JSON.parse(readFileSync(new URL("./__fixtures__/account-0.0.11716692.json", import.meta.url), "utf8"));
+
+function protobufAccount(mutator: (key: any) => void): Record<string, any> {
+  const key = proto.Key.decode(Buffer.from(treasuryAccount.key.key, "hex"));
+  mutator(key);
+  return { ...treasuryAccount, key: { _type: "ProtobufEncoded", key: Buffer.from(proto.Key.encode(key).finish()).toString("hex") } };
+}
 
 describe("MirrorClient", () => {
   it("queries the proposer and keeps only treasury-paid open schedules", async () => {
     const seen: string[] = [];
     const request = async (input: string | URL | Request) => {
       const path = String(input); seen.push(path);
-      if (path.includes("page=2")) return response({ schedules: [{ schedule_id: "open-2", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", transaction_body: "x" }], links: { next: null } });
+      if (path.includes("page=2")) return response({ schedules: [{ schedule_id: "open-2", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "100.1", signatures: [], transaction_body: "x" }], links: { next: null } });
       return response({ schedules: [
-        { schedule_id: "open-1", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", transaction_body: "x" },
-        { schedule_id: "executed", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", executed_timestamp: "99.0", transaction_body: "x" },
-        { schedule_id: "deleted", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", deleted: true, transaction_body: "x" },
-        { schedule_id: "expired", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "100.0", transaction_body: "x" },
-        { schedule_id: "other-payer", payer_account_id: "0.0.99", creator_account_id: "0.0.8", expiration_time: "101.1", transaction_body: "x" },
+        { schedule_id: "open-1", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "101.0", signatures: [], transaction_body: "x" },
+        { schedule_id: "executed", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "101.0", executed_timestamp: "99.0", signatures: [], transaction_body: "x" },
+        { schedule_id: "deleted", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "101.0", deleted: true, signatures: [], transaction_body: "x" },
+        { schedule_id: "expired", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "100.0", consensus_timestamp: "101.0", signatures: [], transaction_body: "x" },
+        { schedule_id: "other-payer", payer_account_id: "0.0.99", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "101.0", signatures: [], transaction_body: "x" },
       ], links: { next: "/api/v1/schedules?page=2" } });
     };
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).listOpenTreasurySchedules("0.0.7", "0.0.8", 100n)).resolves.toEqual(["open-1", "open-2"]);
     expect(seen[0]).toContain("account.id=0.0.8");
+    expect(seen[0]).toContain("order=desc");
     expect(seen).toHaveLength(2);
+  });
+
+  it("uses the recorded proposer response and stops before stale pages", async () => {
+    const recorded = JSON.parse(readFileSync(new URL("./__fixtures__/schedules-by-proposer.json", import.meta.url), "utf8"));
+    const seen: string[] = [];
+    const request = async (input: string | URL | Request) => { seen.push(String(input)); return response({ ...recorded, links: { next: null } }); };
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).listOpenTreasurySchedules("0.0.11716692", "0.0.11597533", 1796320200n)).resolves.toEqual([]);
+    expect(seen[0]).toContain("account.id=0.0.11597533");
+    expect(seen[0]).toContain("order=desc");
+  });
+
+  it("stops pagination after the one-hour proposer window", async () => {
+    const seen: string[] = [];
+    const request = async (input: string | URL | Request) => {
+      seen.push(String(input));
+      return response({ schedules: [{ schedule_id: "old", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "5001.1", consensus_timestamp: "0.0", signatures: [], transaction_body: "x" }], links: { next: "/api/v1/schedules?page=2" } });
+    };
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).listOpenTreasurySchedules("0.0.7", "0.0.8", 5000n)).resolves.toEqual(["old"]);
+    expect(seen).toHaveLength(1);
   });
 
   it("sums only successful rolling-window debits from the treasury", async () => {
@@ -35,5 +68,47 @@ describe("MirrorClient", () => {
   it("returns null for an EVM address that the mirror has not created", async () => {
     const request = async () => response({ _status: { message: "not found" } }, 404);
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).accountIdByEvmAddress("0xabc")).resolves.toBeNull();
+  });
+
+  it("decodes the recorded protobuf treasury threshold key and matches the live committee", async () => {
+    const request = async () => response(treasuryAccount);
+    const key = await new MirrorClient("https://mirror.example", request as typeof fetch).accountKey("0.0.11716692");
+    const committee = [
+      "024ccb19f5f8a4620465e0b50e56494eb023a7cc1224bbec588750648e18a36a4f",
+      "0246bbc43ae9994f07b9a5e609b38ae11f01ebb7b1fdc58f023a4e52aa0afaa57c",
+      "02eb6a24d9cd1dfd7b391461c9f0fc115ab355bd67934869bba7ed7867fece8637",
+    ];
+    expect(key).toEqual({ kind: "threshold", threshold: 2, keys: committee });
+    expect(checkCommitteeMatchesTreasury(committee, key)).toEqual({ ok: true });
+  });
+
+  it.each([
+    ["ED25519 threshold member", (key: any) => { key.thresholdKey.keys.keys[0] = { ed25519: Buffer.from("00", "hex") }; }],
+    ["nested key list", (key: any) => { key.thresholdKey.keys.keys[0] = { keyList: { keys: [] } }; }],
+    ["unknown protobuf field", (key: any) => { key.$unknowns = [Buffer.from([0x98, 0x06, 0x01])]; }],
+  ])("rejects an unsupported %s in the account key", async (_name, mutate) => {
+    const request = async () => response(protobufAccount(mutate));
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).accountKey("0.0.11716692")).rejects.toThrow();
+  });
+
+  it("rejects malformed list data and consensus timestamps", async () => {
+    const invalidList = async () => response({ schedules: {}, links: { next: null } });
+    await expect(new MirrorClient("https://mirror.example", invalidList as typeof fetch).listOpenTreasurySchedules("0.0.7", "0.0.8", 100n)).rejects.toThrow("mirror schedules is not an array");
+    const invalidTimestamp = async () => response({ transactions: [{ result: "SUCCESS", consensus_timestamp: "not-a-timestamp", transfers: [] }], links: { next: null } });
+    await expect(new MirrorClient("https://mirror.example", invalidTimestamp as typeof fetch).treasuryOutflowLast24hTinybar("0.0.7", 100n)).rejects.toThrow("mirror consensus_timestamp is invalid");
+  });
+
+  it("times out mirror requests", async () => {
+    const request = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => await new Promise((_, reject) => {
+      const signal = init?.signal;
+      if (signal?.aborted) reject(signal.reason);
+      else signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch, { timeoutMs: 1 }).getSchedule("0.0.7")).rejects.toThrow();
+  });
+
+  it("rejects pagination beyond its configured page limit", async () => {
+    const request = async () => response({ schedules: [], links: { next: "/api/v1/schedules?page=2" } });
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch, { pageLimit: 1 }).listOpenTreasurySchedules("0.0.7", "0.0.8", 100n)).rejects.toThrow("mirror pagination exceeded 1 pages");
   });
 });
