@@ -51,13 +51,18 @@ describe("decide", () => {
     expect(parsed.vote).toBe("no");
     expect(parsed.parseError).toBeDefined();
   });
-  it("rejects reasons over 600 UTF-8 bytes even when under 200 characters each (Cyrillic)", () => {
-    const long = "ж".repeat(110); // 110 chars, 220 bytes
+  it("rejects reasons over 640 serialized bytes even when under 200 characters each (Cyrillic)", () => {
+    const long = "ж".repeat(110); // 110 chars, 220 bytes; serialized array 670 bytes
     const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: [long, long, long] }));
     expect(parsed.vote).toBe("no");
-    expect(parsed.parseError).toBe("reasons exceed 600 UTF-8 bytes");
+    expect(parsed.parseError).toBe("reasons exceed 640 serialized UTF-8 bytes");
   });
-  it("accepts reasons at exactly 600 UTF-8 bytes", () => {
+  it("rejects reasons that only grow past the limit through JSON escaping (quotes)", () => {
+    const quotes = '"'.repeat(200); // 200 bytes raw, 400 bytes escaped
+    const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: [quotes, quotes] }));
+    expect(parsed.vote).toBe("no");
+  });
+  it("accepts three 200-character ASCII reasons (610 serialized bytes)", () => {
     const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: ["a".repeat(200), "b".repeat(200), "c".repeat(200)] }));
     expect(parsed.vote).toBe("yes");
   });
