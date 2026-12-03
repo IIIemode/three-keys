@@ -36,8 +36,9 @@ function fixture() {
     market: { readPeg: async () => { calls.push("peg"); return peg; }, readStress: async () => ({ ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: 1_000_000 }) },
     decisions: {
       list: async () => records,
-      markInflight: async (pitchId, scheduleId) => { calls.push("inflight"); if (records.some((r) => r.pitchId === pitchId || r.scheduleId === scheduleId)) throw new Error("duplicate"); records = [...records, { pitchId, scheduleId, status: "inflight" }]; },
-      markFinal: async (pitchId, scheduleId) => { calls.push("final"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, status: "final" as const } : r); if (!records.some((r) => r.pitchId === pitchId && r.scheduleId === scheduleId)) records.push({ pitchId, scheduleId, status: "final" }); },
+      markInflight: async (pitchId, scheduleId) => { calls.push("inflight"); if (records.some((r) => r.pitchId === pitchId || r.scheduleId === scheduleId)) throw new Error("duplicate"); records = [...records, { pitchId, scheduleId, status: "inflight", vote: null, published: false }]; },
+      markFinal: async (pitchId, scheduleId, vote) => { calls.push("final"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, status: "final" as const, vote, published: false } : r); if (!records.some((r) => r.pitchId === pitchId && r.scheduleId === scheduleId)) records.push({ pitchId, scheduleId, status: "final", vote, published: false }); },
+      markPublished: async (pitchId, scheduleId) => { calls.push("published"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, published: true } : r); },
     },
     outstanding: { reserve: async (scheduleId, payableTinybar, expirationSec) => { calls.push("reserve"); reservations.push({ scheduleId, payableTinybar, expirationSec }); }, ownOutstandingSignedTinybar: async () => { calls.push("outstanding"); return reservations.reduce((sum, r) => sum + r.payableTinybar, 0n); } },
     llm: { complete: async () => { calls.push("llm"); return yes; } },
@@ -53,7 +54,7 @@ describe("Deliberate", () => {
     const f = fixture(); const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
     expect(result).toMatchObject({ vote: "yes", signed: true });
     expect(f.calls.indexOf("publish")).toBeLessThan(f.calls.indexOf("sign"));
-    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: true }]);
   });
   it("passes the visitor account id unchanged to the LLM limiter", async () => {
     const f = fixture();
@@ -90,11 +91,11 @@ describe("Deliberate", () => {
     await expect(new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" })).rejects.toThrow("receipt failed"); expect(f.calls).not.toContain("sign");
   });
   it("returns replay before any side effect after a final decision", async () => {
-    const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
+    const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: true }]);
     await expect(new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" })).resolves.toMatchObject({ violations: ["REPLAY"] }); expect(f.calls).toEqual([]);
   });
   it("restart after markInflight refuses replay without calling LLM", async () => {
-    const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "inflight" }]);
+    const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "inflight", vote: null, published: false }]);
     await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }); expect(f.calls).not.toContain("llm"); expect(f.calls).not.toContain("sign");
   });
   it("reserves before publish and sign and never removes a failed-sign reservation", async () => {
@@ -144,7 +145,7 @@ describe("Deliberate", () => {
     f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: "wrong-envelope-hash", visitorAccountId: "0.0.777" });
     expect(result.violations).toEqual(["DECODE"]);
-    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true }]);
     expect(verdicts).toMatchObject([{ vote: "no", reasons: ["DECODE"], bodyHash: "wrong-envelope-hash" }]);
     expect(f.calls).not.toContain("sign");
   });
@@ -152,16 +153,31 @@ describe("Deliberate", () => {
     const f = fixture(); const verdicts: unknown[] = [];
     f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
     await new Deliberate(f.deps).rejectRequest("pitch-request", "0.0.987", "e".repeat(64));
-    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final" }]);
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true }]);
     expect(verdicts).toEqual([expect.objectContaining({ pitchId: "pitch-request", scheduleId: "0.0.987", bodyHash: "e".repeat(64), vote: "no", reasons: ["REQUEST"] })]);
   });
-  it("treats a repeated REQUEST refusal after a failed publish as a replay instead of retrying forever", async () => {
+  it("retries an unpublished REQUEST refusal once and marks it published", async () => {
     const f = fixture(); let attempts = 0;
-    f.deps.verdicts.publish = async () => { attempts += 1; throw new Error("hcs down"); };
+    f.deps.verdicts.publish = async () => { attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
     const deliberate = new Deliberate(f.deps);
     await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).rejects.toThrow("hcs down");
     await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
-    expect(attempts).toBe(1);
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
+    expect(attempts).toBe(2); expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true }]);
+  });
+  it("retries an unpublished refusal without LLM or signing, then leaves the published replay alone", async () => {
+    const f = fixture(); f.body.recipientEvmAddress = "0x9999999999999999999999999999999999999999";
+    let attempts = 0; f.deps.verdicts.publish = async () => { attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
+    const deliberate = new Deliberate(f.deps); const input = { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" };
+    await expect(deliberate.run(input)).rejects.toThrow("hcs down");
+    await deliberate.run(input); await deliberate.run(input);
+    expect(attempts).toBe(2); expect(f.calls).not.toContain("llm"); expect(f.calls).not.toContain("sign");
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true }]);
+  });
+  it("does not publish or sign an unpublished final yes on replay", async () => {
+    const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: false }]);
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    expect(f.calls).toEqual([]);
   });
   it("publishes the decoded body hash rather than the proposal envelope hash", async () => {
     const f = fixture(); let publishedHash = "";

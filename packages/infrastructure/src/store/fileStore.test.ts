@@ -34,9 +34,18 @@ describe("file stores", () => {
     const p = await paths(); const store = new FileDecisionStore(p.decisions);
     await Promise.all([store.markInflight("pitch-a", "0.0.1"), store.markInflight("pitch-b", "0.0.2")]);
     await expect(store.list()).resolves.toEqual([
-      { pitchId: "pitch-a", scheduleId: "0.0.1", status: "inflight" },
-      { pitchId: "pitch-b", scheduleId: "0.0.2", status: "inflight" },
+      { pitchId: "pitch-a", scheduleId: "0.0.1", status: "inflight", vote: null, published: false },
+      { pitchId: "pitch-b", scheduleId: "0.0.2", status: "inflight", vote: null, published: false },
     ]);
+  });
+  it("persists publication state across instances and retries legacy final refusals", async () => {
+    const p = await paths(); const first = new FileDecisionStore(p.decisions);
+    await first.markFinal("pitch-a", "0.0.1", "no");
+    expect(await new FileDecisionStore(p.decisions).list()).toEqual([{ pitchId: "pitch-a", scheduleId: "0.0.1", status: "final", vote: "no", published: false }]);
+    await new FileDecisionStore(p.decisions).markPublished("pitch-a", "0.0.1");
+    expect(await new FileDecisionStore(p.decisions).list()).toEqual([{ pitchId: "pitch-a", scheduleId: "0.0.1", status: "final", vote: "no", published: true }]);
+    await writeFile(p.decisions, JSON.stringify([{ pitchId: "legacy-no", scheduleId: "0.0.2", status: "final", vote: "no" }]));
+    expect(await new FileDecisionStore(p.decisions).list()).toEqual([{ pitchId: "legacy-no", scheduleId: "0.0.2", status: "final", vote: "no", published: false }]);
   });
   it("treats only ENOENT as an empty first-run store and propagates malformed reads", async () => {
     const p = await paths();
