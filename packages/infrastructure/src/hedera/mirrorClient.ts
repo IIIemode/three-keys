@@ -63,8 +63,10 @@ export class MirrorClient implements MirrorPort {
     return mirrorSchedule(body);
   }
 
-  async listOpenTreasurySchedules(treasuryId: string, nowSec: bigint): Promise<string[]> {
-    const schedules = await this.pages(`/api/v1/schedules?account.id=${encodeURIComponent(treasuryId)}&limit=100&order=asc`, "schedules");
+  async listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]> {
+    // Mirror's account.id filter applies to the creator, not payer. The proposer
+    // created these schedules; payer filtering happens locally against treasury.
+    const schedules = await this.pages(`/api/v1/schedules?account.id=${encodeURIComponent(proposerAccountId)}&limit=100&order=asc`, "schedules");
     return schedules
       .map(mirrorSchedule)
       .filter((schedule) => schedule.payerAccountId === treasuryId && schedule.executedTimestamp === null && !schedule.deleted && schedule.expirationSec !== null && schedule.expirationSec > nowSec)
