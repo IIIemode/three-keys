@@ -14,3 +14,6 @@ spikes/**/out/
 .claude/settings.local.json
 .claude/worktrees/
 .DS_Store
+
+# orchestration wave files (specs, briefs, reports)
+workspace/
