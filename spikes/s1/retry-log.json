@@ -1,0 +1,51 @@
+{
+  "A": {
+    "txId": "0.0.11597533@1796320038.694977111",
+    "first": "SUCCESS",
+    "resubmitSameBytesSameNode": {
+      "error": "DUPLICATE_TRANSACTION",
+      "kind": "n"
+    },
+    "sameIdOtherNode": {
+      "error": "DUPLICATE_TRANSACTION",
+      "kind": "n"
+    },
+    "mirror": [
+      {
+        "result": "SUCCESS",
+        "node": "0.0.3",
+        "charged_tx_fee": 191570
+      }
+    ]
+  },
+  "B": {
+    "txId": "0.0.11597533@1796320039.369253043",
+    "submitNode3": {
+      "ok": "accepted"
+    },
+    "submitNode4": {
+      "error": "DUPLICATE_TRANSACTION",
+      "kind": "n"
+    },
+    "receipt": "SUCCESS",
+    "duplicateReceipts": [],
+    "mirror": [
+      {
+        "result": "SUCCESS",
+        "node": "0.0.3",
+        "charged_tx_fee": 191570
+      }
+    ]
+  },
+  "treasuryDeltaTinybar": 20000000,
+  "C": {
+    "scheduleId": "0.0.11716756",
+    "firstSignA": {
+      "ok": "SUCCESS"
+    },
+    "secondSignA": {
+      "ok": "NO_NEW_VALID_SIGNATURES"
+    },
+    "delete": "SUCCESS"
+  }
+}
