@@ -21,6 +21,7 @@ export interface MirrorPort {
   getSchedule(scheduleId: string): Promise<MirrorSchedule | null>;
   listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]>;
   treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint>;
+  treasuryBalanceTinybar(treasuryId: string): Promise<bigint>;
   accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
 }
@@ -84,6 +85,10 @@ export interface LlmPort {
 
 export interface VerdictTopicPort {
   publish(payload: VerdictPayload): Promise<void>;
+}
+
+export interface VerdictHistoryPort {
+  recent(limit: number): Promise<unknown[]>;
 }
 
 export interface SignerPort {

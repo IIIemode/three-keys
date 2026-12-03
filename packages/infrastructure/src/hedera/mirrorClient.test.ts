@@ -17,6 +17,18 @@ function protobufAccount(mutator: (key: any) => void): Record<string, any> {
 }
 
 describe("MirrorClient", () => {
+  it("rejects invalid schedule ids without making a request and encodes valid ids", async () => {
+    let calls = 0; const request = async () => { calls += 1; return response({}, 404); };
+    const client = new MirrorClient("https://mirror.example", request as typeof fetch);
+    await expect(client.getSchedule("../0.0.7")).resolves.toBeNull();
+    await expect(client.getSchedule("0.0.7")).resolves.toBeNull();
+    expect(calls).toBe(1);
+  });
+  it("reads the treasury HBAR balance through the account-filtered balances endpoint", async () => {
+    let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ balances: [{ account: "0.0.7", balance: 123456 }] }); };
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).treasuryBalanceTinybar("0.0.7")).resolves.toBe(123456n);
+    expect(seen).toContain("/api/v1/balances?account.id=0.0.7");
+  });
   it("queries the proposer and keeps only treasury-paid open schedules", async () => {
     const seen: string[] = [];
     const request = async (input: string | URL | Request) => {

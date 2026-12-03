@@ -116,7 +116,8 @@ export class MirrorClient implements MirrorPort {
   }
 
   async getSchedule(scheduleId: string): Promise<MirrorSchedule | null> {
-    const response = await this.request(url(this.base, `/api/v1/schedules/${scheduleId}`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (!/^0\.0\.[0-9]{1,19}$/.test(scheduleId)) return null;
+    const response = await this.request(url(this.base, `/api/v1/schedules/${encodeURIComponent(scheduleId)}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
     const body = await response.json() as Json;
     if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
@@ -156,6 +157,17 @@ export class MirrorClient implements MirrorPort {
       }
     }
     return total;
+  }
+
+  async treasuryBalanceTinybar(treasuryId: string): Promise<bigint> {
+    const { body } = await this.json(`/api/v1/balances?account.id=${encodeURIComponent(treasuryId)}`);
+    const balance = array(body.balances, "balances").find((entry) => entry.account === treasuryId);
+    if (balance === undefined || (typeof balance.balance !== "number" && typeof balance.balance !== "string")) throw new Error("mirror treasury balance is missing");
+    try {
+      return BigInt(balance.balance);
+    } catch {
+      throw new Error("mirror treasury balance is invalid");
+    }
   }
 
   async accountIdByEvmAddress(evm: string): Promise<string | null> {
