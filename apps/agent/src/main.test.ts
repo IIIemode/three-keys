@@ -98,7 +98,7 @@ describe("agent startup", () => {
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 const proposalMessage = (sequence: number, pitchId: string) => ({ sequenceNumber: sequence, consensusTimestamp: `${sequence}.1`, payerAccountId: "0.0.8", messageBase64: encoded({ v: 1, pitchId, scheduleId: `0.0.${sequence}`, bodyHash: "a".repeat(64), requestSeq: sequence + 100 }), chunkTotal: 1 });
 const requestMessage = (sequence: number, pitchId: string, thesis: string, chunkTotal = 1) => ({ sequenceNumber: sequence, consensusTimestamp: `${sequence}.1`, payerAccountId: "0.0.777", messageBase64: encoded({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "1" }, thesis }), chunkTotal });
-const worker = (run: (input: unknown) => Promise<void>, rejectRequest: (pitchId: string, scheduleId: string) => Promise<void> = async () => {}) => ({ run, rejectRequest });
+const worker = (run: (input: unknown) => Promise<void>, rejectRequest: (pitchId: string, scheduleId: string, envelopeBodyHash: string) => Promise<void> = async () => {}) => ({ run, rejectRequest });
 
 describe("proposal intake polling", () => {
   it("resumes after a deliberate failure and uses the visitor request pitch", async () => {
@@ -131,8 +131,8 @@ describe("proposal intake polling", () => {
   it.each([["missing", async () => null], ["chunked", async () => requestMessage(101, "pitch-0001", "thesis", 2)], ["mismatched", async () => requestMessage(101, "pitch-0002", "thesis")], ["unparsable", async () => ({ ...requestMessage(101, "pitch-0001", "thesis"), messageBase64: "not-json" })]])("publishes REQUEST no and finalizes a %s request", async (_name, topicMessage) => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json")); let runs = 0; const rejects: unknown[] = [];
     const intake = { topicMessagesAfter: async () => [proposalMessage(1, "pitch-0001")], topicMessage };
-    await poll({ topics }, intake, worker(async () => { runs += 1; }, async (pitchId, scheduleId) => { rejects.push({ pitchId, scheduleId }); }), cursor);
-    expect(runs).toBe(0); expect(rejects).toEqual([{ pitchId: "pitch-0001", scheduleId: "0.0.1" }]); expect(await cursor.get()).toBe(1);
+    await poll({ topics }, intake, worker(async () => { runs += 1; }, async (pitchId, scheduleId, envelopeBodyHash) => { rejects.push({ pitchId, scheduleId, envelopeBodyHash }); }), cursor);
+    expect(runs).toBe(0); expect(rejects).toEqual([{ pitchId: "pitch-0001", scheduleId: "0.0.1", envelopeBodyHash: "a".repeat(64) }]); expect(await cursor.get()).toBe(1);
   });
 
   it("logs the reason when an invalid envelope is skipped", async () => {
