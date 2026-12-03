@@ -1,0 +1,132 @@
+{
+  "network": "hedera-testnet",
+  "treasury": "0.0.11716692",
+  "operator": "0.0.11597533",
+  "operatorPublicKey": "024fe22b1c40ea971b99cd27276af5e35fd013311679b30fbf4e477a09dec5aee6",
+  "agents": {
+    "claude": {
+      "hederaPubkey": "024ccb19f5f8a4620465e0b50e56494eb023a7cc1224bbec588750648e18a36a4f",
+      "slot": "A",
+      "feeAccount": "0.0.11719236"
+    },
+    "gpt": {
+      "hederaPubkey": "0246bbc43ae9994f07b9a5e609b38ae11f01ebb7b1fdc58f023a4e52aa0afaa57c",
+      "slot": "B",
+      "feeAccount": "0.0.11719237"
+    },
+    "gemini": {
+      "hederaPubkey": "02eb6a24d9cd1dfd7b391461c9f0fc115ab355bd67934869bba7ed7867fece8637",
+      "slot": "C",
+      "feeAccount": "0.0.11719238"
+    }
+  },
+  "topics": {
+    "requests": "0.0.11719239",
+    "proposals": "0.0.11719240",
+    "verdicts": "0.0.11719241"
+  },
+  "hederaTxs": {
+    "fee-account:claude": "0.0.11597533@1796332976.067466320",
+    "fee-account:gpt": "0.0.11597533@1796332975.260586097",
+    "fee-account:gemini": "0.0.11597533@1796332976.965107482",
+    "topic:requests": "0.0.11597533@1796332979.679891964",
+    "topic:proposals": "0.0.11597533@1796332983.368063694",
+    "topic:verdicts": "0.0.11597533@1796332985.102101012"
+  },
+  "ens": {
+    "chain": "sepolia",
+    "parentName": "threekeys.eth",
+    "parentResolver": "0x83293809b7408BCA85A439759B09F42986f15e39",
+    "userRegistry": "0x2a749D358993828a007064CBB9DD6D4CA984c9BF",
+    "owner": "0x978aeFc52948a52B16a0858D7aDF8933489c5558",
+    "universalResolver": "0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe",
+    "agents": {
+      "claude": {
+        "sepoliaAddress": "0x5287BEE2086c0bc85dfE380D05eFc5EE0d5b1169",
+        "resolver": "0xa3b8125042a98dFE5109f289Bde4Ebd9c2447b10",
+        "verdictTx": "0x4483ef82aa10dc0ed52ded006fd1c75f097c29ed662c8409b622e13cc1c4f094"
+      },
+      "gpt": {
+        "sepoliaAddress": "0x283DF4c2DA3571E81b4F8C0bfaD31cccf75c8539",
+        "resolver": "0x5B7d0d504CB0b0BaDCC94B0c5C3304ea4788d280",
+        "resolverSaltVersion": 202,
+        "verdictTx": "0x9108e56b4fc22ad6f46d9fdd6c136cdfbd1b1f7ada0ecf68d276a518e68b9ef1"
+      },
+      "gemini": {
+        "sepoliaAddress": "0x5dBb005B8be26756848554004BE68382b2276D5c",
+        "resolver": "0xEf008FBD4FA877b2Ef6b11F9d987efadE7CA6510",
+        "resolverSaltVersion": 203,
+        "verdictTx": "0x99fb90f5b02187c4c7fd9f0fe0997491706bc9d47701ffe5116ff0007053b4cb"
+      }
+    },
+    "txs": [
+      {
+        "step": "deploy resolver gpt",
+        "hash": "0xb98ceb9e47d0c6a1c89c0430af6632fa6c74a6619ca6d5714cf11547a1bd02cb"
+      },
+      {
+        "step": "deploy resolver gemini",
+        "hash": "0x393c3e72e198e6f7c8adb5ae1c7dcff769e3cc0051112e8850ae9e357a0c8cae"
+      },
+      {
+        "step": "register gpt subname",
+        "hash": "0xca8398b81a8943a995da2d478316c11cbad801e72adcfb050df585df38796f9e"
+      },
+      {
+        "step": "register gemini subname",
+        "hash": "0x612389b2bfab09655010e8342a249099e0674fd527a0ebf0d17f1f938b61d271"
+      },
+      {
+        "step": "fund claude",
+        "hash": "0xfa259ddbcd84e83148fb1d5da5e851dcdaef41b1b56403ab9752209651b25112"
+      },
+      {
+        "step": "fund gpt",
+        "hash": "0x391d9e1d425b8321f24f2c593bd7fb95a00fd5539860a850c51dc93160967eb1"
+      },
+      {
+        "step": "fund gemini",
+        "hash": "0xe803cf990b18c916c2644a0da90e2f6687d761312bcf104bea80f0d40fcfbad9"
+      },
+      {
+        "step": "records threekeys.eth: hedera-treasury hcs-requests hcs-proposals hcs-verdicts",
+        "hash": "0x99ac6f1d41dfe1ee853b95909b785bf97fa2eb4427559082b80256f64a35f5b2"
+      },
+      {
+        "step": "records claude.threekeys.eth: hedera-pubkey hedera-account model agent-context",
+        "hash": "0x1201fcfc82b7e5574e2ebdb3638a6505838d8c5dcaaf92fc431b3bed0fa502de"
+      },
+      {
+        "step": "records gpt.threekeys.eth: hedera-pubkey hedera-account vendor model agent-context",
+        "hash": "0x3c0791c31fd77157a7794d0d9d9170801d90bf72fabbd7cf6c15b02029b64f6a"
+      },
+      {
+        "step": "records gemini.threekeys.eth: hedera-pubkey hedera-account vendor model agent-context",
+        "hash": "0x96d92b69b1f495fc1651505307f52019a63128be8954b2ebcbc01c1792a63eb5"
+      },
+      {
+        "step": "grant last-verdict to claude on its own resolver",
+        "hash": "0x40a3ca7c382f37bca14271863051113f39f7d6d3d92368f13dd836cab88d45d3"
+      },
+      {
+        "step": "grant last-verdict to gpt on its own resolver",
+        "hash": "0xfd70c98a3bd748285e187bf07c532f46dffcfebc1b6d03949cbf518df72d8ded"
+      },
+      {
+        "step": "grant last-verdict to gemini on its own resolver",
+        "hash": "0xddd293323d061e7a2fdb21d1a3f58669badb0b1d1409f1808b13be1bea160704"
+      },
+      {
+        "step": "revoke last-verdict from the spike agent",
+        "hash": "0x18d6d4e5eabf049ff5783c0f6d00d44f002b49154e502c369c9ae680445325f5"
+      }
+    ],
+    "parentExpiry": 1801504044,
+    "checks": {
+      "negativeTotal": 37,
+      "negativeReverted": 37,
+      "positiveWrites": 3,
+      "startupGate": "ok"
+    }
+  }
+}
