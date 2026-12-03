@@ -61,13 +61,18 @@ function compressedSecp256k1(value: any): string {
   return Buffer.from(bytes).toString("hex");
 }
 
+function directCompressedSecp256k1(encoded: unknown): string {
+  if (typeof encoded !== "string" || !/^(?:02|03)[0-9a-f]{64}$/i.test(encoded)) throw new Error("mirror topic key contains an unsupported key type");
+  return encoded.toLowerCase();
+}
+
 function protobufKey(encoded: string): TreasuryKey {
   if (!/^(?:[0-9a-f]{2})+$/i.test(encoded)) throw new Error("mirror account key protobuf is invalid");
   const reader = Reader.create(Buffer.from(encoded, "hex"));
   reader.discardUnknown = false;
   const key = proto.Key.decode(reader);
   if (hasUnknowns(key)) throw new Error("mirror account key contains unknown fields");
-  if (key.thresholdKey !== undefined) {
+  if (key.thresholdKey !== null && key.thresholdKey !== undefined) {
     const thresholdKey = key.thresholdKey;
     if (Object.keys(key).some((field) => field !== "thresholdKey") || hasUnknowns(thresholdKey) || !Number.isInteger(thresholdKey.threshold) || thresholdKey.threshold < 1 || thresholdKey.keys === null || typeof thresholdKey.keys !== "object" || hasUnknowns(thresholdKey.keys) || !Array.isArray(thresholdKey.keys.keys)) {
       throw new Error("mirror account key contains an unsupported key type");
@@ -184,5 +189,20 @@ export class MirrorClient implements MirrorPort {
     if (key == null) return null;
     if (key._type !== "ProtobufEncoded" || typeof key.key !== "string") throw new Error("mirror account key is not ProtobufEncoded");
     return protobufKey(key.key);
+  }
+
+  async topicSubmitKey(topicId: string): Promise<string | null> {
+    const { body } = await this.json(`/api/v1/topics/${encodeURIComponent(topicId)}`);
+    const key = body.submit_key;
+    if (key == null) return null;
+    if (typeof key !== "object") throw new Error("mirror topic key is invalid");
+    const record = key as Json;
+    if (record._type === "ProtobufEncoded" && typeof record.key === "string") {
+      const parsed = protobufKey(record.key);
+      if (parsed.kind !== "single") throw new Error("mirror topic key contains an unsupported key type");
+      return parsed.key;
+    }
+    if (record._type === "ECDSA_SECP256K1") return directCompressedSecp256k1(record.key);
+    throw new Error("mirror topic key is not a supported ECDSA key");
   }
 }

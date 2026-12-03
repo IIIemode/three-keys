@@ -24,6 +24,7 @@ export interface MirrorPort {
   treasuryBalanceTinybar(treasuryId: string): Promise<bigint>;
   accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
+  topicSubmitKey(topicId: string): Promise<string | null>;
 }
 
 export interface DexPort {
@@ -80,7 +81,7 @@ export interface OutstandingPort {
 }
 
 export interface LlmPort {
-  complete(input: { system: string; user: string }): Promise<string | null>;
+  complete(input: { system: string; user: string; visitorId: string }): Promise<string | null>;
 }
 
 export interface VerdictTopicPort {

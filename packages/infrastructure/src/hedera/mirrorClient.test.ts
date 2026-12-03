@@ -82,6 +82,15 @@ describe("MirrorClient", () => {
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).accountIdByEvmAddress("0xabc")).resolves.toBeNull();
   });
 
+  it("reads a topic submit key in both mirror encodings", async () => {
+    const submitKey = "02" + "a".repeat(64);
+    const encoded = `3a21${submitKey}`;
+    const protobuf = new MirrorClient("https://mirror.example", (async () => response({ submit_key: { _type: "ProtobufEncoded", key: encoded } })) as typeof fetch);
+    const direct = new MirrorClient("https://mirror.example", (async () => response({ submit_key: { _type: "ECDSA_SECP256K1", key: submitKey } })) as typeof fetch);
+    await expect(protobuf.topicSubmitKey("0.0.7")).resolves.toBe(submitKey);
+    await expect(direct.topicSubmitKey("0.0.7")).resolves.toBe(submitKey);
+  });
+
   it("decodes the recorded protobuf treasury threshold key and matches the live committee", async () => {
     const request = async () => response(treasuryAccount);
     const key = await new MirrorClient("https://mirror.example", request as typeof fetch).accountKey("0.0.11716692");

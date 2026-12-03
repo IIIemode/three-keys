@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { bodyHash, decide, evaluatePolicy, pegCheck, type Pitch, type PolicyConfig, type PolicyInput, type ScheduledSwapBody } from "@three-keys/domain";
 import type { ClockPort, DecisionStorePort, DexPort, LlmPort, MarketDeskPort, MirrorPort, OutstandingPort, ScheduleDecoderPort, SignerPort, VerdictHistoryPort, VerdictTopicPort } from "./ports.js";
 
-export type DeliberateInput = { pitch: Pitch; scheduleId: string; envelopeBodyHash: string };
+export type DeliberateInput = { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string };
 export type DeliberateResult = { vote: "yes" | "no"; signed: boolean; reasons: string[]; violations: string[] };
 
 export type DeliberateDeps = {
@@ -118,7 +118,7 @@ export class Deliberate {
       return { vote: "no", signed: false, reasons, violations: policy.violations.map((v) => v.code) };
     }
     await this.deps.decisions.markInflight(input.pitch.pitchId, body.scheduleId);
-    const llmText = await this.deps.llm.complete({ system: this.deps.persona, user: this.prompt(input, body, first) });
+    const llmText = await this.deps.llm.complete({ system: this.deps.persona, user: this.prompt(input, body, first), visitorId: input.visitorAccountId });
     const freshSchedule = await this.deps.mirror.getSchedule(input.scheduleId);
     if (freshSchedule === null || freshSchedule.executedTimestamp !== null || freshSchedule.deleted) {
       await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, "no");
