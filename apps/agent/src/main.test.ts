@@ -13,7 +13,7 @@ const topics = { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3" };
 const agentConfig = { agent: "1", proposerPublicKey: key("a") };
 const config: PolicyConfig = { treasuryAccountId: "0.0.999", treasuryEvmAddress: `0x${"0".repeat(37)}3e7`, routerEvmAddress: address("b"), swapSelector: "0x7ff36ab5", whbarEvmAddress: address("c"), tokenEvmAddress: { USDC: address("d"), SAUCE: address("e") }, perPitchCapTinybar: 1_000n, dailyCapTinybar: 10_000n, maxSlippageBps: 200, maxQuoteAgeMs: 60_000, maxDeadlineWindowSec: 900, maxGas: 2_000_000n, maxTxFeeTinybar: 200_000_000n, maxPegDeviationBps: 50, maxPegAgeMs: 120_000, maxScheduleLifetimeSec: 600 };
 const names: NameServicePort = { readCommittee: async () => ({ members: ["1", "2", "3"].map((n) => ({ name: n, label: n, hederaPubkey: key(n), hederaAccount: "0.0.1", vendor: "x", model: "x", agentContext: "x" })), treasuryAccountId: "0.0.999", topics }) };
-const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("4"), key("5"), key("6")] }), topicSubmitKey: async () => key("a") };
+const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("4"), key("5"), key("6")] }), topicSubmitKey: async () => key("a"), topicMessagesAfter: async () => [], topicMessage: async () => null };
 
 describe("agent startup", () => {
   it("refuses an ENS committee mismatch before worker startup", async () => expect((await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("committee"));
@@ -29,9 +29,13 @@ describe("agent startup", () => {
     const result = await startup({ ...agentConfig, policy: { ...config, treasuryEvmAddress: address("a") }, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror, agentPublicKey: key("1"), log: () => {} });
     expect(result.reason).toBe("config");
   });
-  it("refuses when ENS topics differ from worker config", async () => {
-    const result = await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics: { ...topics, verdicts: "0.0.9" } }, { names, mirror, agentPublicKey: key("1"), log: () => {} });
+  it("refuses a requests topic that differs from worker config", async () => {
+    const result = await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics: { ...topics, requests: "0.0.9" } }, { names, mirror, agentPublicKey: key("1"), log: () => {} });
     expect(result.reason).toBe("topics");
+  });
+  it("refuses an empty own ENS agent context", async () => {
+    const empty: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), members: (await names.readCommittee("x")).members.map((member) => member.label === "1" ? { ...member, agentContext: "" } : member) }) };
+    expect((await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: empty, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("context");
   });
   it("refuses a live worker lock and takes over a dead one", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-lock-")); const lock = join(dir, "worker.lock");
@@ -53,7 +57,7 @@ describe("agent startup", () => {
   });
   it("starts when ENS, config and the treasury key all agree", async () => {
     const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
-    expect(await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror: matching, agentPublicKey: key("1"), log: () => {} })).toEqual({ ok: true });
+    expect(await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror: matching, agentPublicKey: key("1"), log: () => {} })).toMatchObject({ ok: true, persona: "x" });
   });
   it("refuses a proposals topic whose submit key differs from the configured proposer key", async () => {
     const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }), topicSubmitKey: async () => key("b") };
@@ -88,56 +92,49 @@ describe("agent startup", () => {
 });
 
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
-const envelope = (sequence: number, pitchId: string) => ({ sequence_number: sequence, message: encoded({ v: 1, pitchId, scheduleId: `0.0.${sequence}`, bodyHash: "a".repeat(64), requestSeq: sequence + 100 }) });
-const requestMessage = (pitchId: string, thesis: string) => ({ message: encoded({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "1" }, thesis }), payer_account_id: "0.0.777" });
+const proposalMessage = (sequence: number, pitchId: string) => ({ sequenceNumber: sequence, consensusTimestamp: `${sequence}.1`, payerAccountId: "0.0.8", messageBase64: encoded({ v: 1, pitchId, scheduleId: `0.0.${sequence}`, bodyHash: "a".repeat(64), requestSeq: sequence + 100 }), chunkTotal: 1 });
+const requestMessage = (sequence: number, pitchId: string, thesis: string, chunkTotal = 1) => ({ sequenceNumber: sequence, consensusTimestamp: `${sequence}.1`, payerAccountId: "0.0.777", messageBase64: encoded({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "1" }, thesis }), chunkTotal });
+const worker = (run: (input: unknown) => Promise<void>, rejectRequest: (pitchId: string, scheduleId: string) => Promise<void> = async () => {}) => ({ run, rejectRequest });
 
 describe("proposal intake polling", () => {
   it("resumes after a deliberate failure and uses the visitor request pitch", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json"));
     let retry = false; let fail = true; const received: unknown[] = [];
-    const request = async (input: string | URL | Request) => {
-      const url = new URL(String(input));
-      if (url.pathname.endsWith("/topics/0.0.2/messages") && url.searchParams.get("page") === "2") return new Response(JSON.stringify({ messages: [envelope(2, "pitch-0002")], links: { next: null } }));
-      if (url.pathname.endsWith("/topics/0.0.2/messages")) return new Response(JSON.stringify(retry ? { messages: [envelope(2, "pitch-0002")], links: { next: null } } : { messages: [envelope(1, "pitch-0001")], links: { next: "/api/v1/topics/0.0.2/messages?page=2" } }));
-      if (url.pathname.endsWith("/messages/101")) return new Response(JSON.stringify(requestMessage("pitch-0001", "visitor thesis one")));
-      if (url.pathname.endsWith("/messages/102")) return new Response(JSON.stringify(requestMessage("pitch-0002", "visitor thesis two")));
-      throw new Error(`unexpected ${url}`);
-    };
-    const deliberate = { run: async (input: unknown) => { received.push(input); if (fail && (input as { scheduleId: string }).scheduleId === "0.0.2") { fail = false; throw new Error("deliberation failed"); } } };
-    await expect(poll({ mirrorUrl: "https://mirror.example", topics }, deliberate, cursor, request as typeof fetch)).rejects.toThrow("deliberation failed");
+    const intake = { topicMessagesAfter: async () => retry ? [proposalMessage(2, "pitch-0002")] : [proposalMessage(1, "pitch-0001"), proposalMessage(2, "pitch-0002")], topicMessage: async (_topic: string, sequence: number) => sequence === 101 ? requestMessage(sequence, "pitch-0001", "visitor thesis one") : requestMessage(sequence, "pitch-0002", "visitor thesis two") };
+    const deliberate = worker(async (input) => { received.push(input); if (fail && (input as { scheduleId: string }).scheduleId === "0.0.2") { fail = false; throw new Error("deliberation failed"); } });
+    await expect(poll({ topics }, intake, deliberate, cursor)).rejects.toThrow("deliberation failed");
     expect(await cursor.get()).toBe(1);
     retry = true;
-    await poll({ mirrorUrl: "https://mirror.example", topics }, deliberate, cursor, request as typeof fetch);
+    await poll({ topics }, intake, deliberate, cursor);
     expect(await cursor.get()).toBe(2);
     expect(received[0]).toMatchObject({ pitch: { thesis: "visitor thesis one" }, visitorAccountId: "0.0.777" });
   });
 
-  it.each([
-    ["descending", [{ ...envelope(2, "pitch-0002") }, { ...envelope(1, "pitch-0001") }]],
-    ["duplicate", [{ ...envelope(1, "pitch-0001") }, { ...envelope(1, "pitch-0001") }]],
-  ])("rejects %s sequence numbers without advancing the cursor", async (_name, messages) => {
+  it.each([["descending", [proposalMessage(2, "pitch-0002"), proposalMessage(1, "pitch-0001")] ], ["duplicate", [proposalMessage(1, "pitch-0001"), proposalMessage(1, "pitch-0001")]]])("rejects %s sequence numbers without advancing the cursor", async (_name, messages) => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json"));
-    const request = async () => new Response(JSON.stringify({ messages, links: { next: null } }));
-    await expect(poll({ mirrorUrl: "https://mirror.example", topics }, { run: async () => {} }, cursor, request as typeof fetch)).rejects.toThrow("sequence numbers are invalid");
+    const intake = { topicMessagesAfter: async () => messages, topicMessage: async () => null };
+    await expect(poll({ topics }, intake, worker(async () => {}), cursor)).rejects.toThrow("sequence numbers are invalid");
     expect(await cursor.get()).toBe(0);
   });
 
-  it("rejects malformed proposal lists and request timeouts", async () => {
+  it("throws on a request 503 without advancing the cursor", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json"));
-    await expect(poll({ mirrorUrl: "https://mirror.example", topics }, { run: async () => {} }, cursor, (async () => new Response(JSON.stringify({ messages: {} }))) as typeof fetch)).rejects.toThrow("messages is not an array");
-    const hanging = async (input: string | URL | Request, init?: RequestInit) => new URL(String(input)).pathname.endsWith("/messages") ? new Response(JSON.stringify({ messages: [envelope(1, "pitch-0001")], links: { next: null } })) : await new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
-    await expect(poll({ mirrorUrl: "https://mirror.example", topics }, { run: async () => {} }, cursor, hanging as typeof fetch, () => {}, 1)).rejects.toThrow();
+    const intake = { topicMessagesAfter: async () => [proposalMessage(1, "pitch-0001")], topicMessage: async () => { throw new Error("mirror 503"); } };
+    await expect(poll({ topics }, intake, worker(async () => {}), cursor)).rejects.toThrow("mirror 503");
+    expect(await cursor.get()).toBe(0);
   });
 
-  it.each([
-    ["missing", () => new Response(JSON.stringify({}), { status: 404 })],
-    ["chunked", () => new Response(JSON.stringify({ ...requestMessage("pitch-0001", "thesis"), chunk_info: { total: 2 } }))],
-    ["mismatched", () => new Response(JSON.stringify(requestMessage("pitch-0002", "thesis")))],
-    ["unparsable", () => new Response(JSON.stringify({ message: "not-json", payer_account_id: "0.0.777" }))],
-  ])("skips a %s request without calling the LLM path", async (_name, requestResponse) => {
-    const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json")); let calls = 0;
-    const request = async (input: string | URL | Request) => new URL(String(input)).pathname.endsWith("/messages") ? new Response(JSON.stringify({ messages: [envelope(1, "pitch-0001")], links: { next: null } })) : requestResponse();
-    await poll({ mirrorUrl: "https://mirror.example", topics }, { run: async () => { calls += 1; } }, cursor, request as typeof fetch);
-    expect(calls).toBe(0); expect(await cursor.get()).toBe(1);
+  it.each([["missing", async () => null], ["chunked", async () => requestMessage(101, "pitch-0001", "thesis", 2)], ["mismatched", async () => requestMessage(101, "pitch-0002", "thesis")], ["unparsable", async () => ({ ...requestMessage(101, "pitch-0001", "thesis"), messageBase64: "not-json" })]])("publishes REQUEST no and finalizes a %s request", async (_name, topicMessage) => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json")); let runs = 0; const rejects: unknown[] = [];
+    const intake = { topicMessagesAfter: async () => [proposalMessage(1, "pitch-0001")], topicMessage };
+    await poll({ topics }, intake, worker(async () => { runs += 1; }, async (pitchId, scheduleId) => { rejects.push({ pitchId, scheduleId }); }), cursor);
+    expect(runs).toBe(0); expect(rejects).toEqual([{ pitchId: "pitch-0001", scheduleId: "0.0.1" }]); expect(await cursor.get()).toBe(1);
+  });
+
+  it("logs the reason when an invalid envelope is skipped", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-poll-")); const cursor = new FileCursor(join(dir, "cursor.json")); const logs: string[] = [];
+    const intake = { topicMessagesAfter: async () => [{ ...proposalMessage(1, "pitch-0001"), messageBase64: "not-json" }], topicMessage: async () => null };
+    await poll({ topics }, intake, worker(async () => {}), cursor, (line) => logs.push(line));
+    expect(logs).toEqual(["skipped proposal sequence 1: invalid envelope"]);
   });
 });

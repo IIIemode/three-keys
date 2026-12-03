@@ -29,6 +29,7 @@ function fixture() {
       listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n,
       treasuryBalanceTinybar: async () => 123_456_789n,
       accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
+      topicMessagesAfter: async () => [], topicMessage: async () => null,
     },
     decoder: { decode: () => { calls.push("decode"); return { body }; } },
     dex: { quoteHbarToToken: async () => { calls.push("quote"); return quote; } },
@@ -53,6 +54,11 @@ describe("Deliberate", () => {
     expect(result).toMatchObject({ vote: "yes", signed: true });
     expect(f.calls.indexOf("publish")).toBeLessThan(f.calls.indexOf("sign"));
     expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
+  });
+  it("passes the visitor account id unchanged to the LLM limiter", async () => {
+    const f = fixture();
+    f.deps.llm.complete = async ({ visitorId }) => { expect(visitorId).toBe("0.0.777"); return yes; };
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
   });
   it("wiring mutant: removing decoder call makes this recipient-tamper test red", async () => {
     const f = fixture(); f.body.recipientEvmAddress = "0x9999999999999999999999999999999999999999";
@@ -141,6 +147,13 @@ describe("Deliberate", () => {
     expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final" }]);
     expect(verdicts).toMatchObject([{ vote: "no", reasons: ["DECODE"] }]);
     expect(f.calls).not.toContain("sign");
+  });
+  it("publishes a final REQUEST refusal without a body hash", async () => {
+    const f = fixture(); const verdicts: unknown[] = [];
+    f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
+    await new Deliberate(f.deps).rejectRequest("pitch-request", "0.0.987");
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final" }]);
+    expect(verdicts).toEqual([expect.objectContaining({ pitchId: "pitch-request", scheduleId: "0.0.987", bodyHash: "", vote: "no", reasons: ["REQUEST"] })]);
   });
   it("publishes the decoded body hash rather than the proposal envelope hash", async () => {
     const f = fixture(); let publishedHash = "";

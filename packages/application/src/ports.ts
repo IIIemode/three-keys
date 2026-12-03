@@ -17,6 +17,14 @@ export type TreasuryKey =
   | { kind: "threshold"; threshold: number; keys: string[] }
   | { kind: "single"; key: string };
 
+export type TopicMessage = {
+  sequenceNumber: number;
+  consensusTimestamp: string;
+  payerAccountId: string;
+  messageBase64: string;
+  chunkTotal: number;
+};
+
 export interface MirrorPort {
   getSchedule(scheduleId: string): Promise<MirrorSchedule | null>;
   listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]>;
@@ -25,6 +33,8 @@ export interface MirrorPort {
   accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
   topicSubmitKey(topicId: string): Promise<string | null>;
+  topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]>;
+  topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null>;
 }
 
 export interface DexPort {

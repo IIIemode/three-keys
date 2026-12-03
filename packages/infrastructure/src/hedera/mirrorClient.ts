@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { MirrorPort, MirrorSchedule, TreasuryKey } from "@three-keys/application";
+import type { MirrorPort, MirrorSchedule, TopicMessage, TreasuryKey } from "@three-keys/application";
 
 type Fetch = typeof fetch;
 type Json = Record<string, any>;
@@ -29,6 +29,17 @@ function consensusSec(value: unknown): bigint {
   const parsed = typeof value === "string" ? sec(value) : null;
   if (parsed === null) throw new Error("mirror consensus_timestamp is invalid");
   return parsed;
+}
+
+function topicMessage(value: Json): TopicMessage {
+  if (!Number.isSafeInteger(value.sequence_number) || value.sequence_number < 1) throw new Error("mirror topic sequence number is invalid");
+  if (typeof value.consensus_timestamp !== "string" || sec(value.consensus_timestamp) === null) throw new Error("mirror topic consensus timestamp is invalid");
+  if (typeof value.payer_account_id !== "string" || value.payer_account_id === "") throw new Error("mirror topic payer account is invalid");
+  if (typeof value.message !== "string") throw new Error("mirror topic message is invalid");
+  const chunk = value.chunk_info;
+  const chunkTotal = chunk === undefined ? 1 : typeof chunk === "object" && chunk !== null && Number.isSafeInteger(chunk.total) && chunk.total > 0 ? chunk.total : null;
+  if (chunkTotal === null) throw new Error("mirror topic chunk info is invalid");
+  return { sequenceNumber: value.sequence_number, consensusTimestamp: value.consensus_timestamp, payerAccountId: value.payer_account_id, messageBase64: value.message, chunkTotal };
 }
 
 function mirrorSchedule(value: Json): MirrorSchedule {
@@ -204,5 +215,26 @@ export class MirrorClient implements MirrorPort {
     }
     if (record._type === "ECDSA_SECP256K1") return directCompressedSecp256k1(record.key);
     throw new Error("mirror topic key is not a supported ECDSA key");
+  }
+
+  async topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]> {
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new Error("mirror topic cursor is invalid");
+    const messages = await this.pages(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gt:${afterSeq}&order=asc&limit=25`, "messages");
+    let previous = afterSeq;
+    return messages.map((message) => {
+      const parsed = topicMessage(message);
+      if (parsed.sequenceNumber <= previous) throw new Error("mirror topic sequence numbers are invalid");
+      previous = parsed.sequenceNumber;
+      return parsed;
+    });
+  }
+
+  async topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null> {
+    if (!Number.isSafeInteger(sequenceNumber) || sequenceNumber < 1) throw new Error("mirror topic sequence number is invalid");
+    const response = await this.request(url(this.base, `/api/v1/topics/${encodeURIComponent(topicId)}/messages/${sequenceNumber}`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (response.status === 404) return null;
+    const body = await response.json() as Json;
+    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    return topicMessage(body);
   }
 }

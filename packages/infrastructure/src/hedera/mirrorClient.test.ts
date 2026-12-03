@@ -17,6 +17,33 @@ function protobufAccount(mutator: (key: any) => void): Record<string, any> {
 }
 
 describe("MirrorClient", () => {
+  it("reads ordered topic messages after a cursor and reads one request message", async () => {
+    const message = (sequence: number) => ({ sequence_number: sequence, consensus_timestamp: `${sequence}.1`, payer_account_id: "0.0.7", message: "e30=" });
+    const seen: string[] = [];
+    const request = async (input: string | URL | Request) => {
+      const value = String(input); seen.push(value);
+      if (value.includes("/messages/9")) return response(message(9));
+      if (value.includes("page=2")) return response({ messages: [message(8)], links: { next: null } });
+      return response({ messages: [message(7)], links: { next: "/api/v1/topics/0.0.1/messages?page=2" } });
+    };
+    const client = new MirrorClient("https://mirror.example", request as typeof fetch);
+    await expect(client.topicMessagesAfter("0.0.1", 6)).resolves.toMatchObject([{ sequenceNumber: 7, chunkTotal: 1 }, { sequenceNumber: 8, chunkTotal: 1 }]);
+    await expect(client.topicMessage("0.0.1", 9)).resolves.toMatchObject({ sequenceNumber: 9, payerAccountId: "0.0.7" });
+    expect(seen[0]).toContain("sequencenumber=gt:6");
+  });
+
+  it("returns null only for a missing topic message and throws for other errors", async () => {
+    const client = new MirrorClient("https://mirror.example", (async (input: string | URL | Request) => response({}, String(input).endsWith("/1") ? 404 : 503)) as typeof fetch);
+    await expect(client.topicMessage("0.0.1", 1)).resolves.toBeNull();
+    await expect(client.topicMessage("0.0.1", 2)).rejects.toThrow("mirror 503");
+  });
+
+  it("rejects malformed topic lists and times out topic reads", async () => {
+    const malformed = new MirrorClient("https://mirror.example", (async () => response({ messages: {} })) as typeof fetch);
+    await expect(malformed.topicMessagesAfter("0.0.1", 0)).rejects.toThrow("mirror messages is not an array");
+    const hanging = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => await new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
+    await expect(new MirrorClient("https://mirror.example", hanging as typeof fetch, { timeoutMs: 1 }).topicMessagesAfter("0.0.1", 0)).rejects.toThrow();
+  });
   it("rejects invalid schedule ids without making a request and encodes valid ids", async () => {
     let calls = 0; const request = async () => { calls += 1; return response({}, 404); };
     const client = new MirrorClient("https://mirror.example", request as typeof fetch);

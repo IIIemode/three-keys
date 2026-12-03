@@ -1,11 +1,11 @@
 import { link, open, readFile, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type MirrorPort, type NameServicePort } from "@three-keys/application";
-import { parsePitch, validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
+import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type MirrorPort, type NameServicePort } from "@three-keys/application";
+import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
 import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
 
 type AgentConfig = {
-  agent: string; personaPath: string; dataDir: string; keyPath: string; feeAccountId: string;
+  agent: string; dataDir: string; keyPath: string; feeAccountId: string;
   treasuryId: string; proposerAccountId: string; proposerPublicKey: string; parentEnsName: string;
   topics: { requests: string; proposals: string; verdicts: string };
   mirrorUrl: string; ensRpcUrl: string; ethereumPrimaryRpc: string; ethereumBackupRpc: string;
@@ -14,6 +14,7 @@ type AgentConfig = {
 };
 
 export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; agentPublicKey: string; log: (message: string) => void };
+export type StartupResult = { ok: false; reason: string; persona?: undefined } | { ok: true; persona: string; reason?: undefined };
 
 function longZeroAddress(accountId: string): string | null {
   const match = /^0\.0\.([0-9]+)$/.exec(accountId);
@@ -26,7 +27,7 @@ function sameCompressedPublicKey(left: string, right: string): boolean {
 }
 
 /** Startup gate deliberately runs before lock, polling or LLM construction. */
-export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "parentEnsName" | "treasuryId" | "topics" | "proposerPublicKey">, deps: StartupDeps): Promise<{ ok: boolean; reason?: string }> {
+export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "parentEnsName" | "treasuryId" | "topics" | "proposerPublicKey">, deps: StartupDeps): Promise<StartupResult> {
   const errors = validatePolicyConfig(config.policy);
   if (errors.length > 0) { deps.log(`invalid policy config: ${errors.join(", ")}`); return { ok: false, reason: "policy" }; }
   const expectedTreasuryAddress = longZeroAddress(config.treasuryId);
@@ -39,6 +40,9 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
   if (ownMember.length !== 1 || !sameCompressedPublicKey(deps.agentPublicKey, ownMember[0]!.hederaPubkey)) {
     deps.log("agent key != ENS committee member"); return { ok: false, reason: "committee" };
   }
+  if (ownMember[0]!.agentContext.trim() === "") {
+    deps.log("agent ENS context is empty"); return { ok: false, reason: "context" };
+  }
   if (committee.topics.requests !== config.topics.requests || committee.topics.proposals !== config.topics.proposals || committee.topics.verdicts !== config.topics.verdicts) {
     deps.log("ENS topics != agent config topics"); return { ok: false, reason: "topics" };
   }
@@ -50,7 +54,7 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
     deps.log("proposals topic submit key != proposer key"); return { ok: false, reason: "topics" };
   }
   deps.log("ENS committee == Hedera treasury key");
-  return { ok: true };
+  return { ok: true, persona: ownMember[0]!.agentContext };
 }
 
 function parseConfig(raw: string): AgentConfig {
@@ -59,26 +63,6 @@ function parseConfig(raw: string): AgentConfig {
   for (const field of ["perPitchCapTinybar", "dailyCapTinybar", "maxGas", "maxTxFeeTinybar"] as const) policy[field] = BigInt(policy[field] as unknown as string | number) as never;
   return config;
 }
-type ProposalEnvelope = { v: 1; pitchId: string; scheduleId: string; bodyHash: string; requestSeq: number };
-function proposalFromMessage(base64: string): ProposalEnvelope | null {
-  try {
-    const envelope = JSON.parse(Buffer.from(base64, "base64").toString("utf8")) as ProposalEnvelope;
-    if (envelope.v !== 1 || typeof envelope.pitchId !== "string" || typeof envelope.scheduleId !== "string" || typeof envelope.bodyHash !== "string" || !Number.isSafeInteger(envelope.requestSeq) || envelope.requestSeq < 1) return null;
-    return envelope;
-  } catch { return null; }
-}
-
-function requestPitch(value: unknown, pitchId: string): { pitch: Pitch; visitorAccountId: string } | null {
-  if (typeof value !== "object" || value === null) return null;
-  const message = value as { message?: unknown; payer_account_id?: unknown; chunk_info?: unknown };
-  const chunk = message.chunk_info;
-  if (typeof message.message !== "string" || typeof message.payer_account_id !== "string" || message.payer_account_id === "" || (chunk !== undefined && (typeof chunk !== "object" || chunk === null || !Number.isSafeInteger((chunk as { total?: unknown }).total) || (chunk as { total: number }).total < 1 || (chunk as { total: number }).total > 1))) return null;
-  try {
-    const pitch = parsePitch(JSON.parse(Buffer.from(message.message, "base64").toString("utf8")));
-    return "error" in pitch || pitch.pitchId !== pitchId ? null : { pitch, visitorAccountId: message.payer_account_id };
-  } catch { return null; }
-}
-
 export type LockProcess = { pid: number; kill(pid: number, signal: 0): void };
 
 function isDeadPid(pid: number, processControl: LockProcess): boolean {
@@ -145,58 +129,23 @@ export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number)
   }
 }
 
-const TOPIC_PAGE_LIMIT = 20;
-const TOPIC_TIMEOUT_MS = 10_000;
-
-function topicUrl(config: Pick<AgentConfig, "mirrorUrl">, path: string): string {
-  return new URL(path, `${config.mirrorUrl.replace(/\/$/, "")}/`).toString();
-}
-
-async function topicJson(request: typeof fetch, url: string, timeoutMs: number): Promise<{ response: Response; body: unknown }> {
-  const response = await request(url, { signal: AbortSignal.timeout(timeoutMs) });
-  const body: unknown = await response.json();
-  return { response, body };
-}
-
-export async function poll(config: Pick<AgentConfig, "mirrorUrl" | "topics">, deliberate: { run(input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string }): Promise<unknown> }, cursor: FileCursor, request: typeof fetch = fetch, log: (message: string) => void = () => {}, timeoutMs = TOPIC_TIMEOUT_MS): Promise<void> {
+export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<MirrorPort, "topicMessagesAfter" | "topicMessage">, deliberate: { run(input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string }): Promise<unknown>; rejectRequest(pitchId: string, scheduleId: string): Promise<void> }, cursor: CursorStorePort, log: (message: string) => void = () => {}): Promise<void> {
   const sequence = await cursor.get();
-  let next: string | null = `/api/v1/topics/${encodeURIComponent(config.topics.proposals)}/messages?sequencenumber=gt:${sequence}&order=asc&limit=25`;
+  const messages = await mirror.topicMessagesAfter(config.topics.proposals, sequence);
+  let validated = sequence;
+  for (const message of messages) {
+    if (message.sequenceNumber <= validated) throw new Error("proposal topic sequence numbers are invalid");
+    validated = message.sequenceNumber;
+  }
   let prior = sequence;
-  let page = 0;
-  while (next !== null) {
-    if (++page > TOPIC_PAGE_LIMIT) throw new Error(`proposal topic pagination exceeded ${TOPIC_PAGE_LIMIT} pages`);
-    const { response, body } = await topicJson(request, topicUrl(config, next), timeoutMs);
-    if (!response.ok) throw new Error(`proposal topic poll failed: ${response.status}`);
-    if (typeof body !== "object" || body === null || !Array.isArray((body as { messages?: unknown }).messages)) throw new Error("proposal topic messages is not an array");
-    let pagePrevious = prior;
-    for (const message of (body as { messages: unknown[] }).messages) {
-      if (typeof message !== "object" || message === null || !Number.isSafeInteger((message as { sequence_number?: unknown }).sequence_number) || (message as { sequence_number: number }).sequence_number <= pagePrevious) throw new Error("proposal topic sequence numbers are invalid");
-      pagePrevious = (message as { sequence_number: number }).sequence_number;
-    }
-    for (const message of (body as { messages: unknown[] }).messages) {
-      if (typeof message !== "object" || message === null || !Number.isSafeInteger((message as { sequence_number?: unknown }).sequence_number) || (message as { sequence_number: number }).sequence_number <= prior) throw new Error("proposal topic sequence numbers are invalid");
-      const sequenceNumber = (message as { sequence_number: number }).sequence_number;
-      const encoded = (message as { message?: unknown }).message;
-      const proposal = typeof encoded === "string" ? proposalFromMessage(encoded) : null;
-      let input: { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string } | null = null;
-      let skipped = "invalid envelope";
-      if (proposal !== null) {
-        const requestMessage = await topicJson(request, topicUrl(config, `/api/v1/topics/${encodeURIComponent(config.topics.requests)}/messages/${proposal.requestSeq}`), timeoutMs);
-        if (requestMessage.response.status === 404) skipped = "request missing";
-        else if (!requestMessage.response.ok) throw new Error(`request topic read failed: ${requestMessage.response.status}`);
-        else {
-          const resolved = requestPitch(requestMessage.body, proposal.pitchId);
-          if (resolved === null) skipped = "request is invalid";
-          else input = { pitch: resolved.pitch, scheduleId: proposal.scheduleId, envelopeBodyHash: proposal.bodyHash, visitorAccountId: resolved.visitorAccountId };
-        }
-      }
-      if (input === null) log(`skipped proposal sequence ${sequenceNumber}: ${skipped}`);
-      else await deliberate.run(input);
-      await cursor.set(sequenceNumber);
-      prior = sequenceNumber;
-    }
-    const links = typeof body === "object" && body !== null ? (body as { links?: { next?: unknown } }).links : undefined;
-    next = typeof links?.next === "string" ? links.next : null;
+  for (const message of messages) {
+    if (message.sequenceNumber <= prior) throw new Error("proposal topic sequence numbers are invalid");
+    const built = await buildDeliberateInput(message, mirror, config.topics.requests);
+    if ("skip" in built) log(`skipped proposal sequence ${message.sequenceNumber}: ${built.skip}`);
+    else if ("reject" in built) await deliberate.rejectRequest(built.pitchId, built.scheduleId);
+    else await deliberate.run(built.input);
+    await cursor.set(message.sequenceNumber);
+    prior = message.sequenceNumber;
   }
 }
 
@@ -214,7 +163,6 @@ export async function runAgent(configPath: string, log: (message: string) => voi
   };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
-  const persona = await readFile(config.personaPath, "utf8");
   const deliberate = new Deliberate({
     mirror, decoder: { decode: toScheduledSwapBody },
     dex: new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
@@ -222,11 +170,11 @@ export async function runAgent(configPath: string, log: (message: string) => voi
     decisions: new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: new FileOutstanding(`${config.dataDir}/outstanding.json`),
     llm: new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
     verdicts: new HederaVerdictTopic(client, config.topics.verdicts, key), signer: new HederaScheduleSigner(client, config.feeAccountId, key),
-    clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona,
+    clock: { nowMs: Date.now }, config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona,
   });
   const cursor = new FileCursor(`${config.dataDir}/proposal-cursor.json`);
   await pollLoop(
-    async () => { await poll(config, deliberate, cursor).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
+    async () => { await poll(config, mirror, deliberate, cursor, log).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
     (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   );
 }

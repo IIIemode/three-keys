@@ -90,6 +90,11 @@ export class Deliberate {
     await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId: input.pitch.pitchId, scheduleId: body.scheduleId, bodyHash: bodyHash(body), vote, reasons: reasons.slice(0, 3), atMs });
   }
 
+  async rejectRequest(pitchId: string, scheduleId: string): Promise<void> {
+    await this.deps.decisions.markFinal(pitchId, scheduleId, "no");
+    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: "", vote: "no", reasons: ["REQUEST"], atMs: this.deps.clock.nowMs() });
+  }
+
   async run(input: DeliberateInput): Promise<DeliberateResult> {
     const existing = await this.deps.decisions.list();
     if (existing.some((d) => d.pitchId === input.pitch.pitchId || d.scheduleId === input.scheduleId)) return { vote: "no", signed: false, reasons: ["REPLAY"], violations: ["REPLAY"] };
