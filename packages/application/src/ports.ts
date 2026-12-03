@@ -131,7 +131,7 @@ export interface CursorStorePort {
   set(sequenceNumber: number): Promise<void>;
 }
 
-export type ProposalState = "creating" | "created" | "published" | "selfRejected" | "rejected" | "executed" | "expired" | "failed";
+export type ProposalState = "creating" | "created" | "published" | "selfRejected" | "rejected" | "executed" | "swapFailed" | "expired" | "failed";
 export type ProposalRecord = {
   pitchId: string; requestSeq: number; requestPayer: string; amountTinybar: bigint; target: SwapTarget;
   createdAtMs: number; validStartSec: bigint; transactionId?: string; scheduleId?: string;

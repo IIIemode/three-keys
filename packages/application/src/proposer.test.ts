@@ -91,6 +91,17 @@ describe("Proposer", () => {
     h.mirror.getSchedule = async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.8", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: "1001.0", deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" }); h.mirror.scheduledInnerResult = async () => "SUCCESS";
     await h.proposer.tick(); expect(h.journal().proposals[0]).toMatchObject({ state: "executed", outcome: "SUCCESS" });
   });
+  it("records a reverted executed schedule as swapFailed rather than executed", async () => {
+    const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] });
+    h.mirror.getSchedule = async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.8", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: "1001.0", deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" }); h.mirror.scheduledInnerResult = async () => "CONTRACT_REVERT_EXECUTED";
+    await h.proposer.tick(); expect(h.journal().proposals[0]).toMatchObject({ state: "swapFailed", outcome: "CONTRACT_REVERT_EXECUTED" });
+  });
+  it("records a reverted outcome after ScheduleDelete raced execution as swapFailed", async () => {
+    const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] }, "SCHEDULE_ALREADY_EXECUTED"); let reads = 0;
+    h.mirror.topicMessagesAfter = async () => [verdict(1, "claude", "no", body), verdict(2, "gpt", "no", body, "b".repeat(128))];
+    h.mirror.getSchedule = async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.8", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: ++reads === 1 ? null : "1001.0", deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" }); h.mirror.scheduledInnerResult = async () => "CONTRACT_REVERT_EXECUTED";
+    await h.proposer.tick(); expect(h.journal().proposals[0]).toMatchObject({ state: "swapFailed", outcome: "CONTRACT_REVERT_EXECUTED" });
+  });
   it("skips a simulation revert but leaves a transport error for the next tick", async () => {
     const h = harness(); h.mirror.simulateContractCall = async () => ({ ok: false, reason: "CONTRACT_REVERT_EXECUTED" }); await h.proposer.tick(); expect(h.journal().skips.at(-1)?.reason).toBe("simulation revert"); expect(h.calls()).not.toContain("create");
     const retry = harness(); retry.mirror.simulateContractCall = async () => { throw new Error("mirror 503"); }; await expect(retry.proposer.tick()).rejects.toThrow("mirror 503"); expect(retry.journal().requestCursor).toBe(0);
@@ -126,6 +137,11 @@ describe("Proposer", () => {
   });
   it("holds a DAILY_CAP request for an outstanding schedule instead of advancing its cursor", async () => {
     const outstanding = { ...published(), pitchId: "older", state: "executed" as const, body: { ...built(), scheduleMemo: "older", payableTinybar: 9_950n } };
+    const h = harness({ ...emptyProposerJournal(), proposals: [outstanding] });
+    await h.proposer.tick(); expect(h.calls()).not.toContain("create"); expect(h.journal().requestCursor).toBe(0);
+  });
+  it("keeps a swap-failed schedule in the reservation sum until its expiry window closes", async () => {
+    const outstanding = { ...published(), pitchId: "older", state: "swapFailed" as const, body: { ...built(), scheduleMemo: "older", payableTinybar: 9_950n } };
     const h = harness({ ...emptyProposerJournal(), proposals: [outstanding] });
     await h.proposer.tick(); expect(h.calls()).not.toContain("create"); expect(h.journal().requestCursor).toBe(0);
   });

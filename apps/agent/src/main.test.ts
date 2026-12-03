@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { NameServicePort, MirrorPort } from "@three-keys/application";
 import { bodyHash, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, composeAgent, poll, pollLoop, releaseLock, startup, takeOverStaleLock, type AgentConfig } from "./main.js";
+import { acquireLock, composeAgent, keyFileIsSafe, poll, pollLoop, releaseLock, startup, takeOverStaleLock, type AgentConfig } from "./main.js";
 import { FileCursor } from "@three-keys/infrastructure";
 
 const key = (n: string) => `02${n.repeat(64)}`;
@@ -16,6 +16,21 @@ const names: NameServicePort = { readCommittee: async () => ({ members: ["1", "2
 const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("4"), key("5"), key("6")] }), topicSubmitKey: async () => key("a"), topicMessagesAfter: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true, transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); }, latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); } };
 
 describe("agent startup", () => {
+  it("accepts a 0600 regular key file owned by the current worker", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-key-")); const path = join(dir, "agent.key");
+    await writeFile(path, "key"); await chmod(path, 0o600);
+    expect(await keyFileIsSafe(path)).toBe(true);
+  });
+  it("refuses a world-readable key file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-key-")); const path = join(dir, "agent.key");
+    await writeFile(path, "key"); await chmod(path, 0o644);
+    expect(await keyFileIsSafe(path)).toBe(false);
+  });
+  it("refuses a symlink even when its target has safe permissions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-key-")); const target = join(dir, "target.key"); const path = join(dir, "agent.key");
+    await writeFile(target, "key"); await chmod(target, 0o600); await symlink(target, path);
+    expect(await keyFileIsSafe(path)).toBe(false);
+  });
   it("refuses an ENS committee mismatch before worker startup", async () => expect((await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("committee"));
   it("refuses invalid policy config before ENS reads", async () => {
     let reads = 0; const result = await startup({ ...agentConfig, policy: { ...config, maxQuoteAgeMs: 60_001 }, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: { readCommittee: async () => { reads += 1; return names.readCommittee("x"); } }, mirror, agentPublicKey: key("1"), log: () => {} });
