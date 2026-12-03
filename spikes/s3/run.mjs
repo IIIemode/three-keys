@@ -1,9 +1,9 @@
-import { Client, AccountId, PrivateKey, Hbar, TransferTransaction, TopicCreateTransaction, TopicMessageSubmitTransaction, TransactionId, AccountCreateTransaction } from '@hiero-ledger/sdk';
+import { Client, AccountId, PrivateKey, Hbar, TransferTransaction, TopicCreateTransaction, TopicMessageSubmitTransaction, TransactionId } from '@hiero-ledger/sdk';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 const MIRROR='https://testnet.mirrornode.hedera.com/api/v1';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const mirror=async p=>{const r=await fetch(MIRROR+p);return {status:r.status,json:r.status===200?await r.json():null}};
-const op=Client.forTestnet().setOperator(AccountId.fromString(process.env.HEDERA_ACCOUNT_ID),PrivateKey.fromStringECDSA(process.env.HEDERA_PRIVATE_KEY));
+const op=Client.forTestnet().setOperator(AccountId.fromString(process.env.HEDERA_ACCOUNT_ID),PrivateKey.fromStringECDSA(process.env.HEDERA_PRIVATE_KEY.trim().replace(/^0x/i,'')));
 const bal=async()=>(await (await fetch(`${MIRROR}/balances?account.id=${process.env.HEDERA_ACCOUNT_ID}`)).json()).balances[0].balance/1e8;
 const out={}; const log=(...a)=>console.error('[s3]',...a); setTimeout(()=>{console.error('HARD TIMEOUT',JSON.stringify(out));process.exit(2)},100000);
 // 1 key (as a browser would)
