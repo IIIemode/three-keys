@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { bodyHash, decide, evaluatePolicy, pegCheck, type Pitch, type PolicyConfig, type PolicyInput, type ScheduledSwapBody } from "@three-keys/domain";
-import type { ClockPort, DecisionStorePort, DexPort, LlmPort, MarketDeskPort, MirrorPort, OutstandingPort, ScheduleDecoderPort, SignerPort, VerdictHistoryPort, VerdictTopicPort } from "./ports.js";
+import type { ClockPort, DecisionStorePort, DexPort, LlmPort, MarketDeskPort, MirrorPort, OutstandingPort, PriorDecision, ScheduleDecoderPort, SignerPort, StoredVerdict, VerdictHistoryPort, VerdictTopicPort } from "./ports.js";
 
 export type DeliberateInput = { pitch: Pitch; scheduleId: string; envelopeBodyHash: string; visitorAccountId: string };
 export type DeliberateResult = { vote: "yes" | "no"; signed: boolean; reasons: string[]; violations: string[] };
@@ -22,6 +22,7 @@ export type DeliberateDeps = {
   agent: string;
   persona: string;
   sleep?: (ms: number) => Promise<void>;
+  log?: (message: string) => void;
 };
 
 type Gathered = Omit<PolicyInput, "pitch" | "body" | "envelopeBodyHash" | "config"> & {
@@ -87,15 +88,36 @@ export class Deliberate {
   }
 
   private async publish(pitchId: string, scheduleId: string, verdictBodyHash: string, vote: "yes" | "no", reasons: string[], atMs: number): Promise<void> {
+    await this.deps.decisions.markPublishAttempt(pitchId, scheduleId);
     await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: verdictBodyHash, vote, reasons: reasons.slice(0, 3), atMs });
     await this.deps.decisions.markPublished(pitchId, scheduleId);
   }
 
-  private async retryRefusal(input: DeliberateInput): Promise<void> {
-    const schedule = await this.deps.mirror.getSchedule(input.scheduleId);
-    const decoded = schedule === null ? { error: "schedule missing" } : this.deps.decoder.decode(schedule);
-    const verdictBodyHash = "body" in decoded ? bodyHash(decoded.body) : input.envelopeBodyHash;
-    await this.publish(input.pitch.pitchId, input.scheduleId, verdictBodyHash, "no", ["RETRY"], this.deps.clock.nowMs());
+  private async finalizeAndPublish(pitchId: string, scheduleId: string, vote: "yes" | "no", verdict: StoredVerdict, atMs: number): Promise<void> {
+    const stored = { bodyHash: verdict.bodyHash, reasons: verdict.reasons.slice(0, 3) };
+    await this.deps.decisions.markFinal(pitchId, scheduleId, vote, stored);
+    await this.publish(pitchId, scheduleId, stored.bodyHash, vote, stored.reasons, atMs);
+  }
+
+  private async abandon(pitchId: string, scheduleId: string, reason: string): Promise<void> {
+    await this.deps.decisions.markAbandoned(pitchId, scheduleId);
+    this.deps.log?.(`outbox abandoned ${scheduleId}: ${reason}`);
+  }
+
+  private async retryRefusal(pitchId: string, scheduleId: string, envelopeBodyHash: string, decision: PriorDecision): Promise<void> {
+    if ((decision.publishAttempts ?? 0) >= 5) {
+      await this.abandon(pitchId, scheduleId, "publish retry limit reached");
+      return;
+    }
+    const schedule = await this.deps.mirror.getSchedule(scheduleId);
+    const nowSec = BigInt(Math.floor(this.deps.clock.nowMs() / 1_000));
+    if (schedule === null || schedule.executedTimestamp !== null || schedule.deleted || schedule.expirationSec === null || schedule.expirationSec <= nowSec) {
+      await this.abandon(pitchId, scheduleId, "schedule is no longer open");
+      return;
+    }
+    // Legacy outbox records predate stored verdicts; only they fall back to the envelope hash and RETRY.
+    const verdict = decision.verdict ?? { bodyHash: envelopeBodyHash, reasons: ["RETRY"] };
+    await this.publish(pitchId, scheduleId, verdict.bodyHash, "no", verdict.reasons, this.deps.clock.nowMs());
   }
 
   /**
@@ -106,63 +128,60 @@ export class Deliberate {
   async rejectRequest(pitchId: string, scheduleId: string, envelopeBodyHash: string): Promise<void> {
     const existing = await this.deps.decisions.list();
     const exact = existing.find((d) => d.pitchId === pitchId && d.scheduleId === scheduleId);
-    if (exact?.status === "final" && exact.vote === "no" && !exact.published) {
-      await this.publish(pitchId, scheduleId, envelopeBodyHash, "no", ["RETRY"], this.deps.clock.nowMs());
+    if (exact?.status === "final" && exact.vote === "no" && !exact.published && !exact.abandoned) {
+      await this.retryRefusal(pitchId, scheduleId, envelopeBodyHash, exact);
       return;
     }
     if (existing.some((d) => d.pitchId === pitchId || d.scheduleId === scheduleId)) return;
-    await this.deps.decisions.markFinal(pitchId, scheduleId, "no");
-    await this.publish(pitchId, scheduleId, envelopeBodyHash, "no", ["REQUEST"], this.deps.clock.nowMs());
+    await this.finalizeAndPublish(pitchId, scheduleId, "no", { bodyHash: envelopeBodyHash, reasons: ["REQUEST"] }, this.deps.clock.nowMs());
   }
 
   async run(input: DeliberateInput): Promise<DeliberateResult> {
     const existing = await this.deps.decisions.list();
     const exact = existing.find((d) => d.pitchId === input.pitch.pitchId && d.scheduleId === input.scheduleId);
-    if (exact?.status === "final" && exact.vote === "no" && !exact.published) await this.retryRefusal(input);
+    if (exact?.status === "final" && exact.vote === "no" && !exact.published && !exact.abandoned) await this.retryRefusal(input.pitch.pitchId, input.scheduleId, input.envelopeBodyHash, exact);
     if (existing.some((d) => d.pitchId === input.pitch.pitchId || d.scheduleId === input.scheduleId)) return { vote: "no", signed: false, reasons: ["REPLAY"], violations: ["REPLAY"] };
 
     const schedule = await this.deps.mirror.getSchedule(input.scheduleId);
     if (schedule === null || schedule.executedTimestamp !== null || schedule.deleted) return { vote: "no", signed: false, reasons: ["SCHEDULE_STATE"], violations: ["SCHEDULE_STATE"] };
     const decoded = this.deps.decoder.decode(schedule);
     if ("error" in decoded) {
-      await this.deps.decisions.markFinal(input.pitch.pitchId, input.scheduleId, "no");
       // There is no decoded body to hash: the refusal carries the proposal envelope hash so the
       // proposer tally counts it against this schedule; normal verdicts always hash the decoded body.
-      await this.publish(input.pitch.pitchId, input.scheduleId, input.envelopeBodyHash, "no", ["DECODE"], this.deps.clock.nowMs());
+      await this.finalizeAndPublish(input.pitch.pitchId, input.scheduleId, "no", { bodyHash: input.envelopeBodyHash, reasons: ["DECODE"] }, this.deps.clock.nowMs());
       return { vote: "no", signed: false, reasons: ["DECODE"], violations: ["DECODE"] };
     }
     const body = decoded.body;
     let first: Gathered;
     try { first = await this.gather(body, input.pitch.action.to); } catch {
-      await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, "no");
-      await this.publish(input.pitch.pitchId, body.scheduleId, bodyHash(body), "no", ["READ_FAILED"], this.deps.clock.nowMs());
+      await this.finalizeAndPublish(input.pitch.pitchId, body.scheduleId, "no", { bodyHash: bodyHash(body), reasons: ["READ_FAILED"] }, this.deps.clock.nowMs());
       return { vote: "no", signed: false, reasons: ["READ_FAILED"], violations: ["READ_FAILED"] };
     }
     const policy = evaluatePolicy(this.policyInput(input, body, first));
     if (!policy.ok) {
       const reasons = policy.violations.map((v) => v.code).slice(0, 3);
-      await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, "no");
-      await this.publish(input.pitch.pitchId, body.scheduleId, bodyHash(body), "no", reasons, first.nowMs);
+      await this.finalizeAndPublish(input.pitch.pitchId, body.scheduleId, "no", { bodyHash: bodyHash(body), reasons }, first.nowMs);
       return { vote: "no", signed: false, reasons, violations: policy.violations.map((v) => v.code) };
     }
     await this.deps.decisions.markInflight(input.pitch.pitchId, body.scheduleId);
     const llmText = await this.deps.llm.complete({ system: this.deps.persona, user: this.prompt(input, body, first), visitorId: input.visitorAccountId });
     const freshSchedule = await this.deps.mirror.getSchedule(input.scheduleId);
     if (freshSchedule === null || freshSchedule.executedTimestamp !== null || freshSchedule.deleted) {
-      await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, "no");
-      await this.publish(input.pitch.pitchId, body.scheduleId, bodyHash(body), "no", ["SCHEDULE_STATE"], this.deps.clock.nowMs());
+      await this.finalizeAndPublish(input.pitch.pitchId, body.scheduleId, "no", { bodyHash: bodyHash(body), reasons: ["SCHEDULE_STATE"] }, this.deps.clock.nowMs());
       return { vote: "no", signed: false, reasons: ["SCHEDULE_STATE"], violations: ["SCHEDULE_STATE"] };
     }
     let fresh: Gathered;
     try { fresh = await this.gather(body, input.pitch.action.to); } catch {
+      await this.finalizeAndPublish(input.pitch.pitchId, body.scheduleId, "no", { bodyHash: bodyHash(body), reasons: ["READ_FAILED"] }, this.deps.clock.nowMs());
       return { vote: "no", signed: false, reasons: ["READ_FAILED"], violations: ["READ_FAILED"] };
     }
     const final = decide(this.policyInput(input, body, fresh), llmText);
     const violations = final.policy.violations.map((v) => v.code);
     const reasons = violations.length > 0 ? violations.slice(0, 3) : final.llm?.reasons ?? ["LLM"];
-    await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, final.vote);
+    const verdict = { bodyHash: bodyHash(body), reasons: reasons.slice(0, 3) };
+    await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, final.vote, verdict);
     if (final.vote === "yes") await this.deps.outstanding.reserve(body.scheduleId, body.payableTinybar, body.expirationSec);
-    await this.publish(input.pitch.pitchId, body.scheduleId, bodyHash(body), final.vote, reasons, fresh.nowMs);
+    await this.publish(input.pitch.pitchId, body.scheduleId, verdict.bodyHash, final.vote, verdict.reasons, fresh.nowMs);
     if (final.vote === "no") return { vote: "no", signed: false, reasons, violations };
     const receipt = await this.deps.signer.scheduleSign(body.scheduleId);
     return { vote: "yes", signed: ["SUCCESS", "NO_NEW_VALID_SIGNATURES", "SCHEDULE_ALREADY_EXECUTED"].includes(receipt.status), reasons, violations };

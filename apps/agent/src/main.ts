@@ -143,13 +143,13 @@ export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number)
 }
 
 /** The persona system prompt is the agent's own ENS `agent-context` record verified at startup, never a local file. */
-export function composeAgent(config: AgentConfig, gate: Extract<StartupResult, { ok: true }>, adapters: AgentAdapters): { deliberate: Deliberate; cursor: CursorStorePort } {
+export function composeAgent(config: AgentConfig, gate: Extract<StartupResult, { ok: true }>, adapters: AgentAdapters, log: (message: string) => void = () => {}): { deliberate: Deliberate; cursor: CursorStorePort } {
   const mirror = adapters.mirror();
   return {
     deliberate: new Deliberate({
       mirror, decoder: adapters.decoder(), dex: adapters.dex(), market: adapters.market(), decisions: adapters.decisions(),
       outstanding: adapters.outstanding(), llm: adapters.llm(), verdicts: adapters.verdicts(), signer: adapters.signer(), clock: adapters.clock(),
-      config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona,
+      config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona, log,
     }),
     cursor: adapters.cursor(),
   };
@@ -197,7 +197,7 @@ export async function runAgent(configPath: string, log: (message: string) => voi
     llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
     verdicts: () => new HederaVerdictTopic(client, config.topics.verdicts, key), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
     cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => ({ nowMs: Date.now }),
-  });
+  }, log);
   await pollLoop(
     async () => { await poll(config, mirror, deliberate, cursor, log).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
     (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

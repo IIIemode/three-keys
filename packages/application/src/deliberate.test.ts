@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bodyHash, type PolicyConfig, type ScheduledSwapBody } from "@three-keys/domain";
+import { bodyHash, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
 import { Deliberate, type DeliberateDeps } from "./deliberate.js";
 import type { MirrorSchedule, PriorDecision } from "./ports.js";
 
@@ -37,8 +37,10 @@ function fixture() {
     decisions: {
       list: async () => records,
       markInflight: async (pitchId, scheduleId) => { calls.push("inflight"); if (records.some((r) => r.pitchId === pitchId || r.scheduleId === scheduleId)) throw new Error("duplicate"); records = [...records, { pitchId, scheduleId, status: "inflight", vote: null, published: false }]; },
-      markFinal: async (pitchId, scheduleId, vote) => { calls.push("final"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, status: "final" as const, vote, published: false } : r); if (!records.some((r) => r.pitchId === pitchId && r.scheduleId === scheduleId)) records.push({ pitchId, scheduleId, status: "final", vote, published: false }); },
+      markFinal: async (pitchId, scheduleId, vote, verdict) => { calls.push("final"); const final = { pitchId, scheduleId, status: "final" as const, vote, published: false, ...(verdict === undefined ? {} : { verdict }), publishAttempts: 0, abandoned: false }; records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? final : r); if (!records.some((r) => r.pitchId === pitchId && r.scheduleId === scheduleId)) records.push(final); },
+      markPublishAttempt: async (pitchId, scheduleId) => { calls.push("publish-attempt"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, publishAttempts: (r.publishAttempts ?? 0) + 1 } : r); },
       markPublished: async (pitchId, scheduleId) => { calls.push("published"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, published: true } : r); },
+      markAbandoned: async (pitchId, scheduleId) => { calls.push("abandoned"); records = records.map((r) => r.pitchId === pitchId && r.scheduleId === scheduleId ? { ...r, abandoned: true } : r); },
     },
     outstanding: { reserve: async (scheduleId, payableTinybar, expirationSec) => { calls.push("reserve"); reservations.push({ scheduleId, payableTinybar, expirationSec }); }, ownOutstandingSignedTinybar: async () => { calls.push("outstanding"); return reservations.reduce((sum, r) => sum + r.payableTinybar, 0n); } },
     llm: { complete: async () => { calls.push("llm"); return yes; } },
@@ -54,7 +56,7 @@ describe("Deliberate", () => {
     const f = fixture(); const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
     expect(result).toMatchObject({ vote: "yes", signed: true });
     expect(f.calls.indexOf("publish")).toBeLessThan(f.calls.indexOf("sign"));
-    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: true }]);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: true, verdict: { bodyHash: bodyHash(f.body), reasons: ["within policy"] }, publishAttempts: 1, abandoned: false }]);
   });
   it("passes the visitor account id unchanged to the LLM limiter", async () => {
     const f = fixture();
@@ -145,7 +147,7 @@ describe("Deliberate", () => {
     f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: "wrong-envelope-hash", visitorAccountId: "0.0.777" });
     expect(result.violations).toEqual(["DECODE"]);
-    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true }]);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true, verdict: { bodyHash: "wrong-envelope-hash", reasons: ["DECODE"] }, publishAttempts: 1, abandoned: false }]);
     expect(verdicts).toMatchObject([{ vote: "no", reasons: ["DECODE"], bodyHash: "wrong-envelope-hash" }]);
     expect(f.calls).not.toContain("sign");
   });
@@ -153,26 +155,74 @@ describe("Deliberate", () => {
     const f = fixture(); const verdicts: unknown[] = [];
     f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
     await new Deliberate(f.deps).rejectRequest("pitch-request", "0.0.987", "e".repeat(64));
-    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true }]);
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true, verdict: { bodyHash: "e".repeat(64), reasons: ["REQUEST"] }, publishAttempts: 1, abandoned: false }]);
     expect(verdicts).toEqual([expect.objectContaining({ pitchId: "pitch-request", scheduleId: "0.0.987", bodyHash: "e".repeat(64), vote: "no", reasons: ["REQUEST"] })]);
   });
-  it("retries an unpublished REQUEST refusal once and marks it published", async () => {
-    const f = fixture(); let attempts = 0;
-    f.deps.verdicts.publish = async () => { attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
+  it("retries an unpublished REQUEST refusal with its original tally payload", async () => {
+    const f = fixture(); let attempts = 0; const verdicts: VerdictPayload[] = [];
+    f.deps.mirror.getSchedule = async () => ({ scheduleId: "0.0.987", payerAccountId: f.body.payerAccountId, creatorAccountId: "0.0.1", memo: "pitch-request", expirationSec: f.body.expirationSec, waitForExpiry: false, executedTimestamp: null, deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" });
+    f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
     const deliberate = new Deliberate(f.deps);
     await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).rejects.toThrow("hcs down");
     await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
     await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
-    expect(attempts).toBe(2); expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true }]);
+    expect(attempts).toBe(2);
+    expect(verdicts[0]).toMatchObject({ bodyHash: "e".repeat(64), scheduleId: "0.0.987", vote: "no", reasons: ["REQUEST"] });
+    expect(verdicts[1]!.bodyHash).toBe(verdicts[0]!.bodyHash); expect(verdicts[1]!.scheduleId).toBe(verdicts[0]!.scheduleId); expect(verdicts[1]!.vote).toBe("no"); expect(verdicts[1]!.reasons).toEqual(verdicts[0]!.reasons);
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: true, verdict: { bodyHash: "e".repeat(64), reasons: ["REQUEST"] }, publishAttempts: 2, abandoned: false }]);
   });
-  it("retries an unpublished refusal without LLM or signing, then leaves the published replay alone", async () => {
+  it("retries an unpublished DECODE refusal with its original envelope payload", async () => {
+    const f = fixture(); const verdicts: VerdictPayload[] = []; let attempts = 0;
+    f.deps.decoder.decode = () => ({ error: "bad body" });
+    f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
+    const deliberate = new Deliberate(f.deps); const input = { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: "e".repeat(64), visitorAccountId: "0.0.777" };
+    await expect(deliberate.run(input)).rejects.toThrow("hcs down");
+    await deliberate.run(input);
+    expect(verdicts[0]).toMatchObject({ bodyHash: "e".repeat(64), scheduleId: f.body.scheduleId, vote: "no", reasons: ["DECODE"] });
+    expect(verdicts[1]!.bodyHash).toBe(verdicts[0]!.bodyHash); expect(verdicts[1]!.scheduleId).toBe(verdicts[0]!.scheduleId); expect(verdicts[1]!.vote).toBe("no"); expect(verdicts[1]!.reasons).toEqual(verdicts[0]!.reasons);
+  });
+  it("retries an unpublished policy refusal with its decoded-body tally payload", async () => {
     const f = fixture(); f.body.recipientEvmAddress = "0x9999999999999999999999999999999999999999";
-    let attempts = 0; f.deps.verdicts.publish = async () => { attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
-    const deliberate = new Deliberate(f.deps); const input = { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" };
+    let attempts = 0; const verdicts: VerdictPayload[] = []; f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); attempts += 1; if (attempts === 1) throw new Error("hcs down"); };
+    const deliberate = new Deliberate(f.deps); const input = { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: "f".repeat(64), visitorAccountId: "0.0.777" };
     await expect(deliberate.run(input)).rejects.toThrow("hcs down");
     await deliberate.run(input); await deliberate.run(input);
     expect(attempts).toBe(2); expect(f.calls).not.toContain("llm"); expect(f.calls).not.toContain("sign");
-    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true }]);
+    expect(verdicts[0]).toMatchObject({ bodyHash: bodyHash(f.body), scheduleId: f.body.scheduleId, vote: "no", reasons: ["RECIPIENT", "BODY_HASH"] });
+    expect(verdicts[1]!.bodyHash).toBe(verdicts[0]!.bodyHash); expect(verdicts[1]!.scheduleId).toBe(verdicts[0]!.scheduleId); expect(verdicts[1]!.vote).toBe("no"); expect(verdicts[1]!.reasons).toEqual(verdicts[0]!.reasons);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true, verdict: { bodyHash: bodyHash(f.body), reasons: ["RECIPIENT", "BODY_HASH"] }, publishAttempts: 2, abandoned: false }]);
+  });
+  it("abandons an unpublished refusal when the schedule was deleted instead of blocking the cursor", async () => {
+    const f = fixture(); let attempts = 0; const logs: string[] = [];
+    f.deps.log = (line) => logs.push(line);
+    f.deps.verdicts.publish = async () => { attempts += 1; throw new Error("hcs down"); };
+    const deliberate = new Deliberate(f.deps);
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).rejects.toThrow("hcs down");
+    f.setSchedule({ scheduleId: "0.0.987", payerAccountId: f.body.payerAccountId, creatorAccountId: "0.0.1", memo: "pitch-request", expirationSec: f.body.expirationSec, waitForExpiry: false, executedTimestamp: null, deleted: true, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" });
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
+    expect(attempts).toBe(1);
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: false, verdict: { bodyHash: "e".repeat(64), reasons: ["REQUEST"] }, publishAttempts: 1, abandoned: true }]);
+    expect(logs).toEqual(["outbox abandoned 0.0.987: schedule is no longer open"]);
+  });
+  it("abandons a sixth delivery after five failed publication attempts", async () => {
+    const f = fixture(); let attempts = 0; const deliberate = new Deliberate(f.deps);
+    f.deps.verdicts.publish = async () => { attempts += 1; throw new Error("hcs down"); };
+    for (let call = 1; call <= 5; call += 1) {
+      await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).rejects.toThrow("hcs down");
+    }
+    await expect(deliberate.rejectRequest("pitch-request", "0.0.987", "e".repeat(64))).resolves.toBeUndefined();
+    expect(attempts).toBe(5);
+    expect(f.records()).toEqual([{ pitchId: "pitch-request", scheduleId: "0.0.987", status: "final", vote: "no", published: false, verdict: { bodyHash: "e".repeat(64), reasons: ["REQUEST"] }, publishAttempts: 5, abandoned: true }]);
+  });
+  it("publishes READ_FAILED when the sign-time gather fails twice", async () => {
+    const f = fixture(); const verdicts: VerdictPayload[] = []; let quoteReads = 0;
+    f.deps.dex.quoteHbarToToken = async () => { quoteReads += 1; if (quoteReads > 1) throw new Error("quote unavailable"); return f.input.quote!; };
+    f.deps.verdicts.publish = async (payload) => { verdicts.push(payload); };
+    const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    expect(result).toMatchObject({ vote: "no", signed: false, reasons: ["READ_FAILED"] });
+    expect(verdicts).toEqual([expect.objectContaining({ scheduleId: f.body.scheduleId, bodyHash: bodyHash(f.body), vote: "no", reasons: ["READ_FAILED"] })]);
+    expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true, verdict: { bodyHash: bodyHash(f.body), reasons: ["READ_FAILED"] }, publishAttempts: 1, abandoned: false }]);
+    expect(f.calls).not.toContain("sign");
   });
   it("does not publish or sign an unpublished final yes on replay", async () => {
     const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: false }]);

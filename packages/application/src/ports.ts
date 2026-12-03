@@ -77,13 +77,26 @@ export interface ScheduleDecoderPort {
   decode(schedule: MirrorSchedule): { body: ScheduledSwapBody } | { error: string };
 }
 
-export type PriorDecision = { pitchId: string; scheduleId: string; status: "inflight" | "final"; vote: "yes" | "no" | null; published: boolean };
+export type StoredVerdict = { bodyHash: string; reasons: string[] };
+
+export type PriorDecision = {
+  pitchId: string;
+  scheduleId: string;
+  status: "inflight" | "final";
+  vote: "yes" | "no" | null;
+  published: boolean;
+  verdict?: StoredVerdict;
+  publishAttempts?: number;
+  abandoned?: boolean;
+};
 
 export interface DecisionStorePort {
   list(): Promise<PriorDecision[]>;
   markInflight(pitchId: string, scheduleId: string): Promise<void>;
-  markFinal(pitchId: string, scheduleId: string, vote: "yes" | "no"): Promise<void>;
+  markFinal(pitchId: string, scheduleId: string, vote: "yes" | "no", verdict?: StoredVerdict): Promise<void>;
+  markPublishAttempt(pitchId: string, scheduleId: string): Promise<void>;
   markPublished(pitchId: string, scheduleId: string): Promise<void>;
+  markAbandoned(pitchId: string, scheduleId: string): Promise<void>;
 }
 
 export interface OutstandingPort {
