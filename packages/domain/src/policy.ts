@@ -38,7 +38,7 @@ export type PolicyInput = {
   executedLast24hTinybar: bigint;
   ownOutstandingSignedTinybar: bigint;
   otherOpenSchedules: number;
-  priorDecisions: { pitchId: string; scheduleId: string }[];
+  priorDecisions: { pitchId: string; scheduleId: string; status: "inflight" | "final" }[];
   nowMs: number;
   config: PolicyConfig;
 };

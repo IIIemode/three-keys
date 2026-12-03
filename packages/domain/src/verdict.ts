@@ -2,7 +2,9 @@ import { evaluatePolicy, type PolicyInput, type PolicyResult } from "./policy.js
 
 export type ParsedVerdict = { vote: "yes" | "no"; confidence: number; reasons: string[]; parseError?: string };
 
-export const MAX_REASONS_JSON_BYTES = 640;
+// 554 leaves room for the largest identifiers, canonical payload framing and a
+// 64-byte secp256k1 signature in Hedera's 1024-byte HCS message limit.
+export const MAX_REASONS_JSON_BYTES = 554;
 
 function invalid(parseError: string): ParsedVerdict {
   return { vote: "no", confidence: 0, reasons: [], parseError };
@@ -37,14 +39,19 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
 /**
  * Workers evaluate policy before LLM invocation and skip the LLM entirely on a refusal.
  * A worker persists its own `{ pitchId, scheduleId }` decision before the LLM call;
- * this sign-time recheck removes only that exact record, while all other replay
- * records still refuse. Callers must not remove any other prior decision.
+ * this sign-time recheck removes only one exact inflight record. A final record,
+ * or duplicate inflight records, remains a replay refusal.
  */
 export function decide(policyInputAtSignTime: PolicyInput, llmText: string | null): { vote: "yes" | "no"; policy: PolicyResult; llm: ParsedVerdict | null } {
   const { pitch, body } = policyInputAtSignTime;
+  const exactInflight = policyInputAtSignTime.priorDecisions.filter((decision) =>
+    decision.pitchId === pitch.pitchId && decision.scheduleId === body.scheduleId && decision.status === "inflight",
+  );
   const policy = evaluatePolicy({
     ...policyInputAtSignTime,
-    priorDecisions: policyInputAtSignTime.priorDecisions.filter((decision) => decision.pitchId !== pitch.pitchId || decision.scheduleId !== body.scheduleId),
+    priorDecisions: exactInflight.length === 1
+      ? policyInputAtSignTime.priorDecisions.filter((decision) => decision !== exactInflight[0])
+      : policyInputAtSignTime.priorDecisions,
   });
   if (llmText === null) return { vote: "no", policy, llm: null };
   const llm = parseLlmVerdict(llmText);

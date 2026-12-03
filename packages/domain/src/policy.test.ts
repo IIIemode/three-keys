@@ -20,7 +20,7 @@ describe("evaluatePolicy", () => {
     ["PER_PITCH_CAP", (i: PolicyInput) => { i.body.payableTinybar = 1_001n; i.pitch.action.amountTinybar = 1_001n; i.quote = { ...i.quote!, amountInTinybar: 1_001n }; rehash(i); }],
     ["DAILY_CAP", (i: PolicyInput) => { i.executedLast24hTinybar = 9_901n; }],
     ["OPEN_SCHEDULE", (i: PolicyInput) => { i.otherOpenSchedules = 1; }],
-    ["REPLAY", (i: PolicyInput) => { i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: "other" }]; }],
+    ["REPLAY", (i: PolicyInput) => { i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: "other", status: "final" }]; }],
     ["QUOTE_MISSING", (i: PolicyInput) => { i.quote = null; }],
     ["QUOTE_STALE", (i: PolicyInput) => { i.quote = { ...i.quote!, fetchedAtMs: 939_999 }; }],
     ["MIN_OUT", (i: PolicyInput) => { i.body.amountOutMin = 979n; rehash(i); }],
@@ -84,7 +84,7 @@ describe("evaluatePolicy", () => {
     const i = validInput(); i.peg = { ...i.peg!, fetchedAtMs }; expectOnly(i, "PEG");
   });
   it("rejects a USDC peg when the TWAP is off peg", () => { const i = validInput(); i.peg = { ...i.peg!, twapTick: 100 }; expectOnly(i, "PEG"); });
-  it("rejects replay by schedule id", () => { const i = validInput(); i.priorDecisions = [{ pitchId: "other", scheduleId: i.body.scheduleId }]; expectOnly(i, "REPLAY"); });
+  it("rejects replay by schedule id", () => { const i = validInput(); i.priorDecisions = [{ pitchId: "other", scheduleId: i.body.scheduleId, status: "inflight" }]; expectOnly(i, "REPLAY"); });
   it("rejects expiry when already expired", () => { const i = validInput(); i.body.expirationSec = 1_000n; rehash(i); expectOnly(i, "EXPIRY"); });
   it("rejects expiry beyond maximum lifetime", () => { const i = validInput(); i.body.expirationSec = 1_601n; rehash(i); expectOnly(i, "EXPIRY"); });
   it("rejects a zero-output quote", () => { const i = validInput(); i.quote = { ...i.quote!, amountOut: 0n }; expectOnly(i, "QUOTE_MISSING"); });
@@ -124,7 +124,7 @@ describe("evaluatePolicy", () => {
     expect(evaluatePolicy(i).violations.map((v) => v.code)).toEqual(["AMOUNT_MISMATCH", "PER_PITCH_CAP"]);
   });
   it("flags an exact persisted decision during direct policy evaluation", () => {
-    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId }]; expectOnly(i, "REPLAY");
+    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "inflight" }]; expectOnly(i, "REPLAY");
   });
   it("allows a proposer minOut at 50 bps against a signer quote one percent higher", () => {
     const i = validInput(); i.quote = { ...i.quote!, amountOut: 1_010n }; i.body.amountOutMin = proposerMinOut(1_000n, 50); rehash(i); expect(evaluatePolicy(i).ok).toBe(true);

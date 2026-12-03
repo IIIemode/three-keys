@@ -26,15 +26,33 @@ describe("decide", () => {
   it("rejects a missing LLM verdict", () => expect(decide(validInput(), null).vote).toBe("no"));
   it("approves only policy ok plus LLM yes", () => expect(decide(validInput(), yes).vote).toBe("yes"));
   it("allows its own exact persisted decision during sign-time re-evaluation", () => {
-    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId }];
+    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "inflight" }];
     expect(decide(i, yes).policy.violations.map((v) => v.code)).not.toContain("REPLAY");
   });
+  it("keeps a final own decision as replay at sign time", () => {
+    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "final" }];
+    expect(decide(i, yes).policy.violations.map((v) => v.code)).toContain("REPLAY");
+  });
+  it("keeps duplicate own inflight decisions as replay at sign time", () => {
+    const i = validInput(); i.priorDecisions = [
+      { pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "inflight" },
+      { pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "inflight" },
+    ];
+    expect(decide(i, yes).policy.violations.map((v) => v.code)).toContain("REPLAY");
+  });
+  it("keeps an inflight and final own copy as replay at sign time", () => {
+    const i = validInput(); i.priorDecisions = [
+      { pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "inflight" },
+      { pitchId: i.pitch.pitchId, scheduleId: i.body.scheduleId, status: "final" },
+    ];
+    expect(decide(i, yes).policy.violations.map((v) => v.code)).toContain("REPLAY");
+  });
   it("keeps replay protection for a matching pitch with another schedule", () => {
-    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: "other" }];
+    const i = validInput(); i.priorDecisions = [{ pitchId: i.pitch.pitchId, scheduleId: "other", status: "final" }];
     expect(decide(i, yes).policy.violations.map((v) => v.code)).toContain("REPLAY");
   });
   it("keeps replay protection for a matching schedule with another pitch", () => {
-    const i = validInput(); i.priorDecisions = [{ pitchId: "other", scheduleId: i.body.scheduleId }];
+    const i = validInput(); i.priorDecisions = [{ pitchId: "other", scheduleId: i.body.scheduleId, status: "final" }];
     expect(decide(i, yes).policy.violations.map((v) => v.code)).toContain("REPLAY");
   });
   it("re-runs policy at sign time and rejects a newly stale quote", () => {
@@ -51,19 +69,19 @@ describe("decide", () => {
     expect(parsed.vote).toBe("no");
     expect(parsed.parseError).toBeDefined();
   });
-  it("rejects reasons over 640 serialized bytes even when under 200 characters each (Cyrillic)", () => {
+  it("rejects reasons over 554 serialized bytes even when under 200 characters each (Cyrillic)", () => {
     const long = "ж".repeat(110); // 110 chars, 220 bytes; serialized array 670 bytes
     const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: [long, long, long] }));
     expect(parsed.vote).toBe("no");
-    expect(parsed.parseError).toBe("reasons exceed 640 serialized UTF-8 bytes");
+    expect(parsed.parseError).toBe("reasons exceed 554 serialized UTF-8 bytes");
   });
   it("rejects reasons that only grow past the limit through JSON escaping (quotes)", () => {
     const quotes = '"'.repeat(200); // 200 bytes raw, 400 bytes escaped
     const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: [quotes, quotes] }));
     expect(parsed.vote).toBe("no");
   });
-  it("accepts three 200-character ASCII reasons (610 serialized bytes)", () => {
-    const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: ["a".repeat(200), "b".repeat(200), "c".repeat(200)] }));
+  it("accepts reasons exactly at the 554-byte serialized limit", () => {
+    const parsed = parseLlmVerdict(JSON.stringify({ vote: "yes", confidence: 0.5, reasons: ["a".repeat(181), "b".repeat(181), "c".repeat(182)] }));
     expect(parsed.vote).toBe("yes");
   });
 });
