@@ -195,11 +195,32 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11))
 
+  packages/application:
+    dependencies:
+      '@three-keys/domain':
+        specifier: workspace:*
+        version: link:../domain
+
   packages/domain:
     dependencies:
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0
+
+  packages/infrastructure:
+    dependencies:
+      '@hiero-ledger/sdk':
+        specifier: ^2.91.0
+        version: 2.91.0
+      '@three-keys/application':
+        specifier: workspace:*
+        version: link:../application
+      '@three-keys/domain':
+        specifier: workspace:*
+        version: link:../domain
+      viem:
+        specifier: ^2.58.8
+        version: 2.58.8(typescript@7.0.2)
 
   spikes:
     dependencies:

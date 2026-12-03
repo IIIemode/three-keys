@@ -1,0 +1,9 @@
+{
+  "name": "@three-keys/application",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Use cases and ports of Three Keys. Depends on the domain only.",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "@three-keys/domain": "workspace:*" }
+}

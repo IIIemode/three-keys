@@ -1,0 +1,16 @@
+{
+  "name": "@three-keys/infrastructure",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Adapters of Three Keys: Hedera SDK, mirror node, SaucerSwap, Uniswap, ENS, LLM.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@hiero-ledger/sdk": "^2.91.0",
+    "@three-keys/application": "workspace:*",
+    "@three-keys/domain": "workspace:*",
+    "viem": "^2.58.8"
+  }
+}

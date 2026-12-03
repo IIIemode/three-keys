@@ -1,0 +1,48 @@
+{
+  "admin_key": {
+    "_type": "ECDSA_SECP256K1",
+    "key": "024fe22b1c40ea971b99cd27276af5e35fd013311679b30fbf4e477a09dec5aee6"
+  },
+  "deleted": false,
+  "consensus_timestamp": "1796320169.414571879",
+  "creator_account_id": "0.0.11597533",
+  "executed_timestamp": "1796320178.114330947",
+  "expiration_time": "1796320768.666000000",
+  "memo": "s2-swap-mx7unbq7",
+  "payer_account_id": "0.0.11716692",
+  "schedule_id": "0.0.11716779",
+  "signatures": [
+    {
+      "consensus_timestamp": "1796320169.414571879",
+      "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+      "signature": "EPrPweRVX5kTemJul9M9GvC6BOBhqPgqN9ZPhB9gMK9gCH+v80lmik9C5uxwLaAu5kNctKr+TlrE\n0iFJw2Wk8w==",
+      "type": "ECDSA_SECP256K1"
+    },
+    {
+      "consensus_timestamp": "1796320173.802975826",
+      "public_key_prefix": "AkzLGfX4pGIEZeC1DlZJTrAjp8wSJLvsWIdQZI4Yo2pP",
+      "signature": "dBxpMn9ji2pBbxxBnGJ3Q3g+h//lHTh76mhDnqcOfeF+YoHXgxHNCoUooRsrNA6iXAPLPZE9z7hT\nKPdAa/wVRA==",
+      "type": "ECDSA_SECP256K1"
+    },
+    {
+      "consensus_timestamp": "1796320173.802975826",
+      "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+      "signature": "HQC1ePtJY6OJsH/qpjbk0jMIItOfUiDZPL6qaDgJDZZUDkHo2RZH0TqbHnw5C2mbUExSSR2BusvA\n0wOHWla9yw==",
+      "type": "ECDSA_SECP256K1"
+    },
+    {
+      "consensus_timestamp": "1796320178.114330946",
+      "public_key_prefix": "Aka7xDrpmU8HuaXmCbOK4R8B67ex/cWPAjpOUqoK+qV8",
+      "signature": "BsSng6LpaEvYMEFXvWEQJefHIY5WYoZvjh/TDYXXwV1kAHv5z0XfU27nsmU4uSo/sqBAY4AmELEb\njESkTLYzZQ==",
+      "type": "ECDSA_SECP256K1"
+    },
+    {
+      "consensus_timestamp": "1796320178.114330946",
+      "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+      "signature": "7H22hnHjs2AxZaOisav+d4ESNmJ5tkCFK8Z2B9m3HR4sR9tIhIkAlKqpfaErkTNzyLp2q8YZ6ppY\nsXykrFGsuA==",
+      "type": "ECDSA_SECP256K1"
+    }
+  ],
+  "transaction_body": "CICEr18a9gEKBBjAlgEQgLUYGICEr18i5AF/82q1AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABLUWAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAsshUAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGsRrf8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADrSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFUk=",
+  "wait_for_expiry": false
+}
