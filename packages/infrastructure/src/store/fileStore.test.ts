@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { FileCursor } from "./fileCursor.js";
 import { FileDecisionStore } from "./fileDecisionStore.js";
 import { FileOutstanding } from "./fileOutstanding.js";
+import { FileProposerJournal } from "./fileProposerJournal.js";
 import { writeAtomicJson } from "./atomicJson.js";
 
 async function paths(): Promise<{ decisions: string; outstanding: string; cursor: string }> {
@@ -57,5 +58,10 @@ describe("file stores", () => {
     await expect(new FileDecisionStore(p.decisions).list()).rejects.toThrow();
     await expect(new FileOutstanding(p.outstanding).ownOutstandingSignedTinybar(1n)).rejects.toThrow();
     await expect(new FileCursor(p.cursor).get()).rejects.toThrow();
+  });
+  it("round-trips every proposer record bigint, including the nested decoded body", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-proposer-journal-")); const path = join(dir, "proposer-journal.json");
+    const journal = { requestCursor: 4, verdictCursor: 7, skips: [], proposals: [{ pitchId: "pitch-1234", requestSeq: 4, requestPayer: "0.0.9", amountTinybar: 100n, target: "USDC" as const, createdAtMs: 1, validStartSec: 2n, transactionId: "0.0.8@2.000000001", scheduleId: "0.0.11", expirationSec: 3n, bodyHash: "a".repeat(64), verdictsFrom: 7, state: "published" as const, body: { scheduleId: "0.0.11", payerAccountId: "0.0.7", contractEvmAddress: "0x" + "a".repeat(40), functionSelector: "0x7ff36ab5", path: ["0x" + "b".repeat(40), "0x" + "c".repeat(40)], recipientEvmAddress: "0x" + "d".repeat(40), payableTinybar: 4n, maxTransactionFeeTinybar: 5n, amountOutMin: 6n, deadlineSec: 7n, gas: 8n, scheduleMemo: "pitch-1234", expirationSec: 9n, waitForExpiry: false, strictDecode: true } }] };
+    await new FileProposerJournal(path).save(journal); expect(await new FileProposerJournal(path).load()).toEqual(journal);
   });
 });

@@ -207,6 +207,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/infrastructure
 
+  apps/proposer:
+    dependencies:
+      '@three-keys/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@three-keys/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@three-keys/infrastructure':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure
+
   packages/application:
     dependencies:
       '@three-keys/domain':

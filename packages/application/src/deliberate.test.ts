@@ -30,6 +30,8 @@ function fixture() {
       treasuryBalanceTinybar: async () => 123_456_789n,
       accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
       topicMessagesAfter: async () => [], topicMessage: async () => null,
+      transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); },
+      latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); },
     },
     decoder: { decode: () => { calls.push("decode"); return { body }; } },
     dex: { quoteHbarToToken: async () => { calls.push("quote"); return quote; } },

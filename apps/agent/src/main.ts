@@ -1,8 +1,7 @@
-import { link, open, readFile, rename, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
-import { createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, SaucerSwapDex, toScheduledSwapBody, UniswapMarketDesk } from "@three-keys/infrastructure";
+import { acquireLock, createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
 
 export type AgentConfig = {
   agent: string; dataDir: string; keyPath: string; feeAccountId: string;
@@ -76,64 +75,7 @@ function parseConfig(raw: string): AgentConfig {
   for (const field of ["perPitchCapTinybar", "dailyCapTinybar", "maxGas", "maxTxFeeTinybar"] as const) policy[field] = BigInt(policy[field] as unknown as string | number) as never;
   return config;
 }
-export type LockProcess = { pid: number; kill(pid: number, signal: 0): void };
-
-function isDeadPid(pid: number, processControl: LockProcess): boolean {
-  try { processControl.kill(pid, 0); return false; }
-  catch (error: unknown) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
-}
-
-const LOCK_EXISTS = "agent worker lock already exists";
-
-/**
- * Removes a stale lock atomically: the lock is renamed away first and its content re-read from the renamed file.
- * If another worker replaced the lock between our read and the rename, the renamed file holds a different pid:
- * it is linked back (fails if a newer lock already exists) and we refuse. Two workers can never both proceed.
- */
-export async function takeOverStaleLock(path: string, stalePidText: string): Promise<void> {
-  const aside = `${path}.stale-${randomUUID()}`;
-  try { await rename(path, aside); } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(LOCK_EXISTS); // someone else took it over first
-    throw error;
-  }
-  const moved = (await readFile(aside, "utf8")).trim();
-  if (moved !== stalePidText) {
-    await link(aside, path).catch(() => {});
-    await unlink(aside);
-    throw new Error(LOCK_EXISTS);
-  }
-  await unlink(aside);
-}
-
-export async function acquireLock(dataDir: string, log: (message: string) => void, processControl: LockProcess = process): Promise<string> {
-  const path = `${dataDir}/worker.lock`;
-  let existing: string | null = null;
-  try { existing = (await readFile(path, "utf8")).trim(); } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (existing !== null) {
-    const pid = Number(existing);
-    if (!/^[1-9][0-9]*$/.test(existing) || !Number.isSafeInteger(pid) || !isDeadPid(pid, processControl)) throw new Error(LOCK_EXISTS);
-    await takeOverStaleLock(path, existing);
-    log(`stale agent worker lock from pid ${pid}; taking over`);
-  }
-  const lock = await open(path, "wx", 0o600).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(LOCK_EXISTS);
-    throw error;
-  });
-  try {
-    await lock.writeFile(`${processControl.pid}\n`);
-    await lock.sync();
-  } finally {
-    await lock.close();
-  }
-  return path;
-}
-
-export async function releaseLock(path: string): Promise<void> {
-  try { await unlink(path); }
-  catch (error: unknown) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-}
+export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
 export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true): Promise<void> {
   while (shouldContinue()) {
