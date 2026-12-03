@@ -56,9 +56,13 @@ describe("Proposer", () => {
     await tampered.proposer.tick(); expect(tampered.calls()).toContain("delete"); expect(tampered.calls()).not.toContain("publish"); expect(tampered.journal().proposals[0]!.state).toBe("selfRejected");
   });
   it("counts no verdicts received in separate ticks from its publication cursor", async () => {
-    const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] }); let read = 0;
-    h.mirror.topicMessagesAfter = async () => ++read === 1 ? [verdict(1, "claude", "no", body)] : [verdict(1, "claude", "no", body), verdict(2, "gpt", "no", body, "b".repeat(128))];
-    await h.proposer.tick(); expect(h.calls()).not.toContain("delete"); await h.proposer.tick(); expect(h.calls()).toContain("delete"); expect(h.journal().proposals[0]!.state).toBe("rejected");
+    const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] });
+    // The fake honours the cursor like the mirror: a tick that tallies only newly read messages never sees both "no".
+    const topic = [verdict(1, "claude", "no", body)];
+    h.mirror.topicMessagesAfter = async (_topicId, afterSeq) => topic.filter((message) => message.sequenceNumber > afterSeq);
+    await h.proposer.tick(); expect(h.calls()).not.toContain("delete");
+    topic.push(verdict(2, "gpt", "no", body, "b".repeat(128)));
+    await h.proposer.tick(); expect(h.calls()).toContain("delete"); expect(h.journal().proposals[0]!.state).toBe("rejected");
   });
   it("ignores forged, unknown, duplicate and mismatched verdicts", async () => {
     const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] });
