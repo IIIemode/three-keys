@@ -62,6 +62,11 @@ describe("evaluatePolicy", () => {
   });
   it("fails closed on a malformed recipient address", () => { const i = validInput(); i.body.recipientEvmAddress = "not-an-address"; rehash(i); expectOnly(i, "RECIPIENT"); });
   it("fails closed on a malformed path address", () => { const i = validInput(); i.body.path[0] = "not-an-address"; rehash(i); expectOnly(i, "PATH"); });
+  it("rejects a deadline earlier than the schedule expiry", () => { const i = validInput(); i.body.deadlineSec = i.body.expirationSec - 1n; rehash(i); expectOnly(i, "DEADLINE"); });
+  it("rejects USDC below the peg by spot (990000 per 1000000)", () => { const i = validInput(); i.peg = { ...i.peg!, spotAmountOut: 990_000n }; expectOnly(i, "PEG"); });
+  it("rejects USDC below the peg by TWAP (tick -100)", () => { const i = validInput(); i.peg = { ...i.peg!, twapTick: -100 }; expectOnly(i, "PEG"); });
+  it("inverts the TWAP when USDC is token1 (tick +100 means USDC below peg)", () => { const i = validInput(); i.peg = { ...i.peg!, twapTick: 100, twapToken0IsUsdc: false }; expectOnly(i, "PEG"); });
+  it("accepts a flat TWAP when USDC is token1", () => { const i = validInput(); i.peg = { ...i.peg!, twapTick: 0, twapToken0IsUsdc: false }; expect(evaluatePolicy(i).ok).toBe(true); });
   it("rejects a reversed path", () => { const i = validInput(); i.body.path.reverse(); rehash(i); expectOnly(i, "PATH"); });
   it("rejects a three-hop path that starts with the allowed pair (length check)", () => { const i = validInput(); i.body.path = [config.whbarEvmAddress, config.tokenEvmAddress.USDC, address("f")]; rehash(i); expectOnly(i, "PATH"); });
   it("accepts a maximum transaction fee exactly at the cap", () => { const i = validInput(); i.body.maxTransactionFeeTinybar = config.maxTxFeeTinybar; rehash(i); expect(evaluatePolicy(i).ok).toBe(true); });
@@ -128,6 +133,10 @@ describe("evaluatePolicy", () => {
 
 describe("validatePolicyConfig", () => {
   it("accepts the startup fixture", () => expect(validatePolicyConfig(config)).toEqual([]));
+  it("refuses slippage above the spec ceiling of 200 bps", () => expect(validatePolicyConfig({ ...config, maxSlippageBps: 201 })).toEqual(["maxSlippageBps must be <= 200"]));
+  it("refuses quote age above the spec ceiling of 60 s", () => expect(validatePolicyConfig({ ...config, maxQuoteAgeMs: 60_001 })).toEqual(["maxQuoteAgeMs must be <= 60000"]));
+  it("refuses peg deviation above the spec ceiling of 50 bps", () => expect(validatePolicyConfig({ ...config, maxPegDeviationBps: 51 })).toEqual(["maxPegDeviationBps must be <= 50"]));
+  it("refuses identical USDC and SAUCE addresses", () => expect(validatePolicyConfig({ ...config, tokenEvmAddress: { USDC: config.tokenEvmAddress.USDC, SAUCE: config.tokenEvmAddress.USDC } })).toEqual(["tokenEvmAddress.USDC must differ from tokenEvmAddress.SAUCE"]));
   it("reports invalid bounds and addresses", () => {
     const errors = validatePolicyConfig({
       ...config, maxSlippageBps: 10_000, maxPegDeviationBps: 0.5, maxQuoteAgeMs: 0,

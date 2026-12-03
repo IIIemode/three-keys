@@ -64,6 +64,10 @@ function ceilDiv(numerator: bigint, denominator: bigint): bigint {
  * refuse to run when this returns any errors; evaluatePolicy assumes startup
  * validation has already succeeded.
  */
+export const SPEC_MAX_SLIPPAGE_BPS = 200;
+export const SPEC_MAX_QUOTE_AGE_MS = 60_000;
+export const SPEC_MAX_PEG_DEVIATION_BPS = 50;
+
 export function validatePolicyConfig(config: PolicyConfig): string[] {
   const errors: string[] = [];
   const bps = ["maxSlippageBps", "maxPegDeviationBps"] as const;
@@ -88,6 +92,12 @@ export function validatePolicyConfig(config: PolicyConfig): string[] {
   for (const target of ["USDC", "SAUCE"] as const) {
     if (whbar !== null && normalizeEvmAddress(config.tokenEvmAddress[target]) === whbar) errors.push(`tokenEvmAddress.${target} must differ from whbarEvmAddress`);
   }
+  const usdc = normalizeEvmAddress(config.tokenEvmAddress.USDC);
+  if (usdc !== null && usdc === normalizeEvmAddress(config.tokenEvmAddress.SAUCE)) errors.push("tokenEvmAddress.USDC must differ from tokenEvmAddress.SAUCE");
+  // Spec section 5 ceilings: a looser worker config would make the README claims false for that agent.
+  if (config.maxSlippageBps > SPEC_MAX_SLIPPAGE_BPS) errors.push(`maxSlippageBps must be <= ${SPEC_MAX_SLIPPAGE_BPS}`);
+  if (config.maxQuoteAgeMs > SPEC_MAX_QUOTE_AGE_MS) errors.push(`maxQuoteAgeMs must be <= ${SPEC_MAX_QUOTE_AGE_MS}`);
+  if (config.maxPegDeviationBps > SPEC_MAX_PEG_DEVIATION_BPS) errors.push(`maxPegDeviationBps must be <= ${SPEC_MAX_PEG_DEVIATION_BPS}`);
   return errors;
 }
 
@@ -133,7 +143,7 @@ export function evaluatePolicy(input: PolicyInput): PolicyResult {
   if (body.amountOutMin <= 0n || (quote !== null && body.amountOutMin < ceilDiv(quote.amountOut * BigInt(10_000 - config.maxSlippageBps), 10_000n))) {
     reject("MIN_OUT", "minimum output is too low");
   }
-  if (validClock && (body.deadlineSec * 1000n <= now || body.deadlineSec * 1000n > now + BigInt(config.maxDeadlineWindowSec) * 1000n)) reject("DEADLINE", "deadline is outside permitted window");
+  if (validClock && (body.deadlineSec * 1000n <= now || body.deadlineSec * 1000n > now + BigInt(config.maxDeadlineWindowSec) * 1000n || body.deadlineSec < body.expirationSec)) reject("DEADLINE", "deadline is outside permitted window or earlier than schedule expiry");
   if (body.gas <= 0n || body.gas > config.maxGas) reject("GAS", "gas is outside permitted bounds");
   if (body.maxTransactionFeeTinybar <= 0n || body.maxTransactionFeeTinybar > config.maxTxFeeTinybar) reject("FEE", "maximum transaction fee is outside permitted bounds");
   if (body.scheduleMemo !== pitch.pitchId) reject("MEMO", "schedule memo is not pitch id");

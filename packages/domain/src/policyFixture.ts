@@ -14,7 +14,7 @@ export function validInput(): PolicyInput {
   const body = {
     scheduleId: "0.0.123", payerAccountId: config.treasuryAccountId, contractEvmAddress: config.routerEvmAddress, functionSelector: config.swapSelector,
     path: [config.whbarEvmAddress, config.tokenEvmAddress.USDC], recipientEvmAddress: config.treasuryEvmAddress, payableTinybar: 100n,
-    maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 980n, deadlineSec: 1001n, gas: 1_000_000n, scheduleMemo: pitch.pitchId, expirationSec: 1050n, waitForExpiry: false, strictDecode: true,
+    maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 980n, deadlineSec: 1700n, gas: 1_000_000n, scheduleMemo: pitch.pitchId, expirationSec: 1050n, waitForExpiry: false, strictDecode: true,
   };
   return {
     pitch, body, envelopeBodyHash: bodyHash(body), quote: { amountInTinybar: 100n, to: "USDC", amountOut: 1_000n, fetchedAtMs: 999_500 },
