@@ -8,6 +8,7 @@ export type ScheduledSwapBody = {
   path: string[];
   recipientEvmAddress: string;
   payableTinybar: bigint;
+  maxTransactionFeeTinybar: bigint;
   amountOutMin: bigint;
   deadlineSec: bigint;
   gas: bigint;

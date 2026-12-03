@@ -13,6 +13,9 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
   const fenced = /^```json\s*\n([\s\S]*?)\n```$/.exec(trimmed);
   const json = fenced ? fenced[1] : trimmed;
   if (json === undefined) return invalid("invalid json fence");
+  for (const key of ["vote", "confidence", "reasons"]) {
+    if ((json.match(new RegExp(`"${key}"\\s*:`, "g")) ?? []).length > 1) return invalid(`duplicate ${key} key`);
+  }
   let value: unknown;
   try { value = JSON.parse(json); } catch { return invalid("verdict is not one JSON object"); }
   if (typeof value !== "object" || value === null || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) return invalid("verdict must be an object");
@@ -25,9 +28,18 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
   return { vote: record.vote, confidence: record.confidence, reasons: record.reasons as string[] };
 }
 
-/** Workers evaluate policy before LLM invocation and skip the LLM entirely on a refusal. */
+/**
+ * Workers evaluate policy before LLM invocation and skip the LLM entirely on a refusal.
+ * A worker persists its own `{ pitchId, scheduleId }` decision before the LLM call;
+ * this sign-time recheck removes only that exact record, while all other replay
+ * records still refuse. Callers must not remove any other prior decision.
+ */
 export function decide(policyInputAtSignTime: PolicyInput, llmText: string | null): { vote: "yes" | "no"; policy: PolicyResult; llm: ParsedVerdict | null } {
-  const policy = evaluatePolicy(policyInputAtSignTime);
+  const { pitch, body } = policyInputAtSignTime;
+  const policy = evaluatePolicy({
+    ...policyInputAtSignTime,
+    priorDecisions: policyInputAtSignTime.priorDecisions.filter((decision) => decision.pitchId !== pitch.pitchId || decision.scheduleId !== body.scheduleId),
+  });
   if (llmText === null) return { vote: "no", policy, llm: null };
   const llm = parseLlmVerdict(llmText);
   return { vote: policy.ok && llm.vote === "yes" ? "yes" : "no", policy, llm };

@@ -3,10 +3,10 @@ import { bodyHash } from "./scheduledBody.js";
 
 export const address = (digit: string): string => `0x${digit.repeat(40)}`;
 export const config = {
-  treasuryAccountId: "0.0.999", treasuryEvmAddress: address("1"), routerEvmAddress: address("2"), swapSelector: "0x7ff36ab5",
-  whbarEvmAddress: address("3"), tokenEvmAddress: { USDC: address("4"), SAUCE: address("5") },
+  treasuryAccountId: "0.0.999", treasuryEvmAddress: address("a"), routerEvmAddress: address("b"), swapSelector: "0x7ff36ab5",
+  whbarEvmAddress: address("c"), tokenEvmAddress: { USDC: address("d"), SAUCE: address("e") },
   perPitchCapTinybar: 1_000n, dailyCapTinybar: 10_000n, maxSlippageBps: 200, maxQuoteAgeMs: 60_000,
-  maxDeadlineWindowSec: 900, maxGas: 2_000_000n, maxPegDeviationBps: 50, maxPegAgeMs: 120_000, maxScheduleLifetimeSec: 600,
+  maxDeadlineWindowSec: 900, maxGas: 2_000_000n, maxTxFeeTinybar: 200_000_000n, maxPegDeviationBps: 50, maxPegAgeMs: 120_000, maxScheduleLifetimeSec: 600,
 };
 
 export function validInput(): PolicyInput {
@@ -14,7 +14,7 @@ export function validInput(): PolicyInput {
   const body = {
     scheduleId: "0.0.123", payerAccountId: config.treasuryAccountId, contractEvmAddress: config.routerEvmAddress, functionSelector: config.swapSelector,
     path: [config.whbarEvmAddress, config.tokenEvmAddress.USDC], recipientEvmAddress: config.treasuryEvmAddress, payableTinybar: 100n,
-    amountOutMin: 980n, deadlineSec: 1001n, gas: 1_000_000n, scheduleMemo: pitch.pitchId, expirationSec: 1050n, waitForExpiry: false, strictDecode: true,
+    maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 980n, deadlineSec: 1001n, gas: 1_000_000n, scheduleMemo: pitch.pitchId, expirationSec: 1050n, waitForExpiry: false, strictDecode: true,
   };
   return {
     pitch, body, envelopeBodyHash: bodyHash(body), quote: { amountInTinybar: 100n, to: "USDC", amountOut: 1_000n, fetchedAtMs: 999_500 },
