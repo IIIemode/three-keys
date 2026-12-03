@@ -14,7 +14,7 @@ export const STATE_FILE = join(HERE, "state.json");
 const KEY_DIR = join(homedir(), ".config", "three-keys", "keys");
 
 export function parsePrivateKey(raw) {
-  const s = raw.trim().replace(/^0x/, "");
+  const s = raw.trim().replace(/^0x/i, "");
   if (/^[0-9a-fA-F]{64}$/.test(s)) return PrivateKey.fromStringECDSA(s);
   return PrivateKey.fromStringDer(s);
 }
