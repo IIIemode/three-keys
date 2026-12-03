@@ -1,0 +1,202 @@
+{
+  "treasury": "0.0.11716692",
+  "schedule1": {
+    "memo": "s1-transfer-mx7uj7gg",
+    "createStatus": "SUCCESS",
+    "createTx": "0.0.11597533@1796319967.765920996",
+    "scheduleId": "0.0.11716734",
+    "scheduledTxId": "0.0.11597533@1796319967.765920996?scheduled",
+    "mirrorAfterCreate": {
+      "schedule_id": "0.0.11716734",
+      "memo": "s1-transfer-mx7uj7gg",
+      "payer_account_id": "0.0.11716692",
+      "creator_account_id": "0.0.11597533",
+      "executed_timestamp": null,
+      "deleted": false,
+      "expiration_time": null,
+      "wait_for_expiry": false,
+      "consensus_timestamp": "1796319975.860206104",
+      "admin_key": "ECDSA_SECP256K1",
+      "signatures": [
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319975.860206104"
+        }
+      ]
+    },
+    "mirrorCreateLagMs": 4213,
+    "signA": {
+      "status": "SUCCESS",
+      "txId": "0.0.11597533@1796319971.382564892",
+      "scheduledTxIdInReceipt": "0.0.11597533@1796319967.765920996?scheduled"
+    },
+    "mirrorAfterA": {
+      "schedule_id": "0.0.11716734",
+      "memo": "s1-transfer-mx7uj7gg",
+      "payer_account_id": "0.0.11716692",
+      "creator_account_id": "0.0.11597533",
+      "executed_timestamp": null,
+      "deleted": false,
+      "expiration_time": null,
+      "wait_for_expiry": false,
+      "consensus_timestamp": "1796319975.860206104",
+      "admin_key": "ECDSA_SECP256K1",
+      "signatures": [
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319975.860206104"
+        },
+        {
+          "who": "A",
+          "public_key_prefix": "AkzLGfX4pGIEZeC1DlZJTrAjp8wSJLvsWIdQZI4Yo2pP",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319980.054421104"
+        },
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319980.054421104"
+        }
+      ]
+    },
+    "signB": {
+      "status": "SUCCESS",
+      "txId": "0.0.11597533@1796319979.198778817",
+      "scheduledTxIdInReceipt": "0.0.11597533@1796319967.765920996?scheduled"
+    },
+    "mirrorAfterB": {
+      "schedule_id": "0.0.11716734",
+      "memo": "s1-transfer-mx7uj7gg",
+      "payer_account_id": "0.0.11716692",
+      "creator_account_id": "0.0.11597533",
+      "executed_timestamp": "1796319984.133348068",
+      "deleted": false,
+      "expiration_time": null,
+      "wait_for_expiry": false,
+      "consensus_timestamp": "1796319975.860206104",
+      "admin_key": "ECDSA_SECP256K1",
+      "signatures": [
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319975.860206104"
+        },
+        {
+          "who": "A",
+          "public_key_prefix": "AkzLGfX4pGIEZeC1DlZJTrAjp8wSJLvsWIdQZI4Yo2pP",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319980.054421104"
+        },
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319980.054421104"
+        },
+        {
+          "who": "B",
+          "public_key_prefix": "Aka7xDrpmU8HuaXmCbOK4R8B67ex/cWPAjpOUqoK+qV8",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319984.133348067"
+        },
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319984.133348067"
+        }
+      ]
+    },
+    "latencyMs": {
+      "signBSubmitToMirrorExecuted": 4357,
+      "createSubmitToMirrorExecuted": 12445
+    },
+    "innerTx": {
+      "name": "CRYPTOTRANSFER",
+      "result": "SUCCESS",
+      "scheduled": true,
+      "consensus_timestamp": "1796319984.133348068",
+      "charged_tx_fee": 0,
+      "payer": "0.0.11597533",
+      "transfers": [
+        {
+          "account": "0.0.11597533",
+          "amount": 100000000,
+          "is_approval": false
+        },
+        {
+          "account": "0.0.11716692",
+          "amount": -100000000,
+          "is_approval": false
+        }
+      ]
+    },
+    "signCAfterExecution": {
+      "status": "SCHEDULE_ALREADY_EXECUTED",
+      "phase": "receipt"
+    },
+    "identicalCreateAfterExecution": {
+      "status": "IDENTICAL_SCHEDULE_ALREADY_CREATED",
+      "phase": "receipt",
+      "scheduleId": "0.0.11716734"
+    }
+  },
+  "schedule2": {
+    "memo": "s1-delete-mx7uj7gg",
+    "createStatus": "SUCCESS",
+    "createTx": "0.0.11597533@1796319984.421935117",
+    "scheduleId": "0.0.11716738",
+    "identicalCreateWhileOpen": {
+      "status": "IDENTICAL_SCHEDULE_ALREADY_CREATED",
+      "phase": "receipt",
+      "scheduleIdInReceipt": "0.0.11716738"
+    },
+    "signA": "SUCCESS",
+    "delete": {
+      "status": "SUCCESS",
+      "txId": "0.0.11597533@1796319990.093157303"
+    },
+    "mirrorAfterDelete": {
+      "schedule_id": "0.0.11716738",
+      "memo": "s1-delete-mx7uj7gg",
+      "payer_account_id": "0.0.11716692",
+      "creator_account_id": "0.0.11597533",
+      "executed_timestamp": null,
+      "deleted": true,
+      "expiration_time": null,
+      "wait_for_expiry": false,
+      "consensus_timestamp": "1796319990.862608088",
+      "admin_key": "ECDSA_SECP256K1",
+      "signatures": [
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319990.862608088"
+        },
+        {
+          "who": "A",
+          "public_key_prefix": "AkzLGfX4pGIEZeC1DlZJTrAjp8wSJLvsWIdQZI4Yo2pP",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319993.613311958"
+        },
+        {
+          "who": "operator",
+          "public_key_prefix": "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m",
+          "type": "ECDSA_SECP256K1",
+          "consensus_timestamp": "1796319993.613311958"
+        }
+      ]
+    },
+    "signBAfterDelete": {
+      "status": "SCHEDULE_ALREADY_DELETED",
+      "phase": "receipt"
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "agentPublicKeys": {
+    "A": "024ccb19f5f8a4620465e0b50e56494eb023a7cc1224bbec588750648e18a36a4f",
+    "B": "0246bbc43ae9994f07b9a5e609b38ae11f01ebb7b1fdc58f023a4e52aa0afaa57c",
+    "C": "02eb6a24d9cd1dfd7b391461c9f0fc115ab355bd67934869bba7ed7867fece8637"
+  },
+  "treasury": "0.0.11716692",
+  "treasuryCreateTx": "0.0.11597533@1796319778.183745542",
+  "treasuryCreateFeeHbar": "1.34099615 ℏ",
+  "associateTx": "0.0.11597533@1796319780.925201971",
+  "associateStatus": "SUCCESS",
+  "associateFeeHbar": "1.91954022 ℏ",
+  "s1": {
+    "schedule1": "0.0.11716734",
+    "schedule1Create": "0.0.11597533@1796319967.765920996",
+    "schedule1ScheduledTx": "0.0.11597533@1796319967.765920996?scheduled",
+    "schedule1SignA": "0.0.11597533@1796319971.382564892",
+    "schedule1SignB": "0.0.11597533@1796319979.198778817",
+    "schedule2Deleted": "0.0.11716738",
+    "schedule2Delete": "0.0.11597533@1796319990.093157303"
+  },
+  "retry": {
+    "scenarioA": "0.0.11597533@1796320038.694977111",
+    "scenarioB": "0.0.11597533@1796320039.369253043",
+    "scenarioCSchedule": "0.0.11716756"
+  },
+  "s2": {
+    "schedule": "0.0.11716779",
+    "createTx": "0.0.11597533@1796320165.480017248",
+    "scheduledTx": "0.0.11597533@1796320165.480017248?scheduled",
+    "signA": "0.0.11597533@1796320165.936986849",
+    "signB": "0.0.11597533@1796320171.543501438",
+    "innerResult": "SUCCESS",
+    "usdcDelta": 5036768
+  }
+}

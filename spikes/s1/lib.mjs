@@ -1,0 +1,96 @@
+// Shared helpers for spikes S1/S2. Throwaway code, never imported by packages.
+// Secrets: the operator key comes from process.env (loaded with --env-file),
+// agent keys from files outside the repo. Nothing here prints a private key.
+import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client, PrivateKey, AccountId } from "@hiero-ledger/sdk";
+
+export const MIRROR = "https://testnet.mirrornode.hedera.com";
+export const HASHSCAN = "https://hashscan.io/testnet";
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const STATE_FILE = join(HERE, "state.json");
+const KEY_DIR = join(homedir(), ".config", "three-keys", "keys");
+
+export function parsePrivateKey(raw) {
+  const s = raw.trim().replace(/^0x/, "");
+  if (/^[0-9a-fA-F]{64}$/.test(s)) return PrivateKey.fromStringECDSA(s);
+  return PrivateKey.fromStringDer(s);
+}
+
+export function operator() {
+  const id = process.env.HEDERA_ACCOUNT_ID;
+  const raw = process.env.HEDERA_PRIVATE_KEY;
+  if (!id || !raw) throw new Error("operator env not loaded (use --env-file)");
+  const key = parsePrivateKey(raw);
+  return { id: AccountId.fromString(id), key };
+}
+
+export function client() {
+  const op = operator();
+  const c = Client.forTestnet();
+  c.setOperator(op.id, op.key);
+  return { client: c, op };
+}
+
+/** Load or generate agent keys A, B, C (ECDSA secp256k1). Prints nothing secret. */
+export function agentKeys() {
+  // Spikes sign with real agent keys and bypass the production policy by design: never load them unarmed.
+  if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spikes sign with agent keys and bypass policy: set SPIKE_ARM_SIGNING=1 to run");
+  if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  const out = {};
+  for (const name of ["a", "b", "c"]) {
+    const file = join(KEY_DIR, `agent-${name}.key`);
+    let key;
+    if (existsSync(file)) {
+      key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim().replace(/^0x/i, ""));
+    } else {
+      key = PrivateKey.generateECDSA();
+      writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600 });
+      chmodSync(file, 0o600);
+    }
+    out[name.toUpperCase()] = key;
+  }
+  return out;
+}
+
+export function loadState() {
+  return existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, "utf8")) : {};
+}
+export function saveState(patch) {
+  const s = { ...loadState(), ...patch };
+  writeFileSync(STATE_FILE, JSON.stringify(s, null, 2) + "\n");
+  return s;
+}
+
+export async function mirror(path, init) {
+  const r = await fetch(MIRROR + path, init);
+  const text = await r.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = text; }
+  return { status: r.status, body };
+}
+
+/** Poll mirror until pred(body) is truthy; returns {body, ms}. */
+export async function pollMirror(path, pred, { timeoutMs = 60000, everyMs = 1000 } = {}) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < timeoutMs) {
+    last = await mirror(path);
+    if (last.status === 200 && pred(last.body)) return { body: last.body, ms: Date.now() - t0 };
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+  throw new Error(`pollMirror timeout ${path}: last status ${last?.status}`);
+}
+
+/** Mirror transaction id form: 0.0.x-sss-nnn */
+export function mirrorTxId(txId) {
+  const s = txId.toString().replace(/\?scheduled$/, ""); // 0.0.x@sss.nnn[?scheduled]
+  const [acct, ts] = s.split("@");
+  const [sec, nano] = ts.split(".");
+  return `${acct}-${sec}-${nano}`;
+}
+
+export const bigintJson = (k, v) => (typeof v === "bigint" ? v.toString() : v);
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
