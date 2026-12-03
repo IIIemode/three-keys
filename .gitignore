@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+# key material and spike outputs never go to git
+keys/
+*.key
+*.pem
+spikes/**/out/
+.claude/settings.local.json
+.claude/worktrees/
+.DS_Store
