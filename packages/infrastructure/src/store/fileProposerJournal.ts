@@ -28,7 +28,14 @@ function decode(value: unknown): ProposerJournal {
   if (!Number.isSafeInteger(raw.requestCursor) || (raw.requestCursor as number) < 0 || !Number.isSafeInteger(raw.verdictCursor) || (raw.verdictCursor as number) < 0 || !Array.isArray(raw.proposals) || !Array.isArray(raw.skips)) throw new Error("invalid proposer journal");
   const proposals = raw.proposals.map(record);
   if (proposals.some((entry) => entry === null) || raw.skips.some((entry) => typeof entry !== "object" || entry === null)) throw new Error("invalid proposer journal");
-  return { requestCursor: raw.requestCursor as number, verdictCursor: raw.verdictCursor as number, proposals: proposals as ProposalRecord[], skips: raw.skips as ProposerJournal["skips"] };
+  if (raw.skipCount !== undefined && (!Number.isSafeInteger(raw.skipCount) || (raw.skipCount as number) < 0)) throw new Error("invalid proposer journal");
+  if (raw.sponsoredPayers !== undefined && (!Array.isArray(raw.sponsoredPayers) || raw.sponsoredPayers.some((payer) => typeof payer !== "string"))) throw new Error("invalid proposer journal");
+  return {
+    requestCursor: raw.requestCursor as number, verdictCursor: raw.verdictCursor as number,
+    proposals: proposals as ProposalRecord[], skips: raw.skips as ProposerJournal["skips"],
+    skipCount: (raw.skipCount as number | undefined) ?? (raw.skips as unknown[]).length,
+    sponsoredPayers: (raw.sponsoredPayers as string[] | undefined) ?? [],
+  };
 }
 function encode(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
