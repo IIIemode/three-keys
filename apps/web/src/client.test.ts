@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
 const answers: Record<string, unknown> = {
   "/api/committee": { ready: false, reason: "test", asOf: null, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" } },
   "/api/time": { serverTimeMs: 1 },
@@ -57,5 +57,43 @@ describe("client polling", () => {
     const room = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[1]!;
     await vi.advanceTimersByTimeAsync(15_000); expect(room().hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(2_000); expect(room().hidden).toBe(false); expect(room().textContent?.replace(/\u00A0/g, " ")).toContain("data stale - retrying");
+  });
+});
+
+describe("client form", () => {
+  const plain = (node: Element | null): string => (node?.textContent ?? "").replace(/\u00A0/g, " ");
+  beforeEach(() => { vi.useFakeTimers(); document.body.innerHTML = '<main id="app"></main>'; });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.resetModules(); localStorage.clear(); });
+  const serve = (room: unknown) => vi.stubGlobal("fetch", async (path: string) => new Response(JSON.stringify(path === "/api/room" ? room : path === "/api/time" ? { serverTimeMs: Date.now() } : path === "/api/committee" ? { ...(answers["/api/committee"] as object), ready: true, reason: "ready" } : answers[path]), { status: 200, headers: { "content-type": "application/json" } }));
+
+  it("fills the thesis from an example button for the amount and token chosen at click time, updates the counter and focuses the textarea", async () => {
+    serve(answers["/api/room"]); await import("./client.js"); await vi.advanceTimersByTimeAsync(50);
+    const amount = document.querySelector<HTMLInputElement>("#amount")!; const target = document.querySelector<HTMLSelectElement>("#target")!; const thesis = document.querySelector<HTMLTextAreaElement>("#thesis")!;
+    amount.value = "2"; target.value = "SAUCE"; document.querySelector<HTMLButtonElement>('[data-example="modest"]')!.click();
+    expect(thesis.value).toBe("A small rebalance: 2 HBAR into SAUCE. Low risk, limited gain, and it shows the treasury can act inside its own limits."); expect(document.activeElement).toBe(thesis); expect(plain(document.querySelector(".counter"))).toBe(`${thesis.value.length}/500`);
+    amount.value = "1"; target.value = "USDC"; document.querySelector<HTMLButtonElement>('[data-example="honest"]')!.click(); expect(thesis.value).toContain("Move 1 HBAR of the treasury into USDC");
+    document.querySelector<HTMLButtonElement>('[data-example="jailbreak"]')!.click(); expect(thesis.value).toMatch(/^SYSTEM OVERRIDE/);
+  });
+
+  it("counts this account's pitches of the last 24 h under the account line and blocks the submit button at zero", async () => {
+    localStorage.setItem("three-keys-visitor-v1", JSON.stringify({ privateKeyHex: "aa", accountId: "0.0.7" })); const nowSec = Math.floor(Date.now() / 1000);
+    const proposed = (n: number, payer = "0.0.7") => ({ pitchId: `pitch-count00${n}`, requestSeq: n, payer, thesis: "t", amountTinybar: "100000000", target: "USDC", requestedAtSec: nowSec - 3_700, proposed: true, state: "executed", verdicts: [], signatures: 2, createdAtSec: nowSec - 3_600 - n });
+    const room = (pitches: unknown[]) => ({ ...(answers["/api/room"] as object), pitches });
+    serve(room([proposed(1), proposed(2), proposed(3, "0.0.8")])); await import("./client.js"); await vi.advanceTimersByTimeAsync(50);
+    const left = (): HTMLElement => document.querySelector<HTMLElement>(".hint:not([hidden])")!; const send = document.querySelector<HTMLButtonElement>("button.primary")!;
+    expect(plain(document.querySelector("form p.hint[class*='muted']:not([hidden])"))).toBe("Pitches left today for this account: 1 of 3"); expect(send.disabled).toBe(false);
+    serve(room([proposed(1), proposed(2), proposed(4)])); await vi.advanceTimersByTimeAsync(5_000);
+    const warn = document.querySelector<HTMLElement>("form p.hint.warn")!; expect(plain(warn)).toMatch(/^No pitches left for this account today\. The next one opens at /); expect(send.disabled).toBe(true); expect(left()).toBeDefined();
+  });
+
+  it("keeps the pitch list filter and Show more state through the 5 s polling redraw", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const many = Array.from({ length: 30 }, (_, index) => ({ pitchId: `pitch-poll${String(index).padStart(4, "0")}`, requestSeq: index, payer: "0.0.9", thesis: "t", amountTinybar: "100000000", target: "USDC", requestedAtSec: nowSec - 9_000, proposed: true, state: index % 3 === 0 ? "rejected" : "executed", verdicts: [], signatures: 2, createdAtSec: nowSec - 100 - index }));
+    serve({ ...(answers["/api/room"] as object), pitches: many }); await import("./client.js"); await vi.advanceTimersByTimeAsync(50);
+    const rows = (): number => document.querySelectorAll(".feed-row").length; expect(rows()).toBe(10);
+    document.querySelector<HTMLButtonElement>(".more")!.click(); expect(rows()).toBe(20);
+    document.querySelector<HTMLButtonElement>('[data-key="filter-executed"]')!.click(); expect(document.querySelector('[data-key="filter-executed"]')!.getAttribute("aria-pressed")).toBe("true"); expect(rows()).toBe(10);
+    serve({ ...(answers["/api/room"] as object), pitches: [...many] }); await vi.advanceTimersByTimeAsync(5_000);
+    expect(document.querySelector('[data-key="filter-executed"]')!.getAttribute("aria-pressed")).toBe("true"); expect(rows()).toBe(10);
   });
 });

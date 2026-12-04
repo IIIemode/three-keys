@@ -1,4 +1,4 @@
-import { canonicalJson, isTerminalState, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type TreasuryDebit, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
+import { canonicalJson, isTerminalState, likelySkipReason, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type SkipReason, type TreasuryDebit, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
 import type { CommitteeMember, MirrorPort, ScheduleOutcomePort, TopicMessage, VerdictVerifierPort } from "./ports.js";
 
 export type RoomPitchState = PitchRoomState;
@@ -7,6 +7,8 @@ export type RoomPitch = {
   pitchId: string; requestSeq: number; payer: string; thesis: string; amountTinybar: string; target: "USDC" | "SAUCE"; requestedAtSec: number;
   proposed: boolean; state: RoomPitchState; verdicts: RoomVerdict[]; signatures: number;
   createdAtSec?: number; scheduleId?: string; bodyHash?: string; expirationSec?: number; executedTimestamp?: string; outcome?: string;
+  /** Only on a request the proposer skipped (`notProposed`): the likeliest cause, recomputed from public data. */
+  skipReason?: SkipReason;
 };
 export type RoomSnapshot = {
   asOf: number; open: { pitchId: string; scheduleId: string; expirationSec: number | null } | null; pitches: RoomPitch[];
@@ -73,7 +75,9 @@ export class RoomIndexer {
     if (proposed !== undefined) return { ...proposed, verdicts: [...proposed.verdicts] };
     const waiting = [...this.requests.values()].filter((item) => item.pitchId === pitchId && !this.proposed.some((pitch) => pitch.requestSeq === item.seq)).at(-1);
     if (waiting === undefined) return null;
-    return { pitchId, requestSeq: waiting.seq, payer: waiting.payer, thesis: waiting.thesis, amountTinybar: waiting.amountTinybar, target: waiting.target, requestedAtSec: waiting.atSec, proposed: false, state: requestState(waiting.atSec, false, this.deps.nowMs(), this.deps.maxRequestAgeSec), verdicts: [], signatures: 0 };
+    const state = requestState(waiting.atSec, false, this.deps.nowMs(), this.deps.maxRequestAgeSec);
+    const skipReason = state === "notProposed" ? likelySkipReason({ seq: waiting.seq, payer: waiting.payer, amountTinybar: BigInt(waiting.amountTinybar), atMs: waiting.atSec * 1000 }, this.proposed.map((item) => ({ requestSeq: item.requestSeq, payer: item.payer, createdAtMs: (item.createdAtSec ?? 0) * 1000 })), this.deps.limits) : undefined;
+    return { pitchId, requestSeq: waiting.seq, payer: waiting.payer, thesis: waiting.thesis, amountTinybar: waiting.amountTinybar, target: waiting.target, requestedAtSec: waiting.atSec, proposed: false, state, verdicts: [], signatures: 0, ...(skipReason === undefined ? {} : { skipReason }) };
   }
 
   async tick(): Promise<void> {

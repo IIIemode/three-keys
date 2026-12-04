@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { RoomSnapshot } from "@three-keys/application";
+import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, pollFailed, pollIsStale, pollSucceeded, reasonText, roomGate, verdictSlots } from "./logic.js";
+import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, parseLastVerdict, payerAllowance, pitchesLeftText, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
-const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
 const room = (over: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ asOf: NOW, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits, ...over });
 const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, ...over });
 
@@ -74,5 +74,134 @@ describe("poll freshness", () => {
   });
   it("recovers with the next good answer", () => {
     expect(pollIsStale(pollSucceeded(pollFailed(pollSucceeded(poll, NOW), "offline"), NOW + 6_000), NOW + 6_000)).toBe(false);
+  });
+});
+
+const pitch = (over: Partial<RoomPitch> = {}): RoomPitch => ({ pitchId: "pitch-aaaaaaaa", requestSeq: 1, payer: "0.0.7", thesis: "t", amountTinybar: "100000000", target: "USDC", requestedAtSec: NOW / 1000 - 100, proposed: true, state: "executed", verdicts: [], signatures: 2, createdAtSec: NOW / 1000 - 90, ...over });
+const HOUR = 3_600_000;
+
+describe("committee role", () => {
+  it("is read from the first sentence of the ENS agent-context, in sentence case", () => {
+    expect(committeeRole("You are the committee's risk officer. Preserve capital first.")).toBe("Risk officer");
+    expect(committeeRole("You are the committee\u2019s growth investor. Seek bounded upside.")).toBe("Growth investor");
+    expect(committeeRole("You are the committee's contrarian quant. Consider the data.")).toBe("Contrarian quant");
+  });
+  it("is null when the text does not open with that sentence, so a role is never invented", () => {
+    for (const text of ["", "persona", "Preserve capital. You are the committee's risk officer.", "You are the committee's risk officer", "You are a risk officer."]) expect(committeeRole(text), text).toBeNull();
+  });
+  it("has plain-English copy for the three roles and none for an unknown role", () => {
+    expect(roleBlurb("Risk officer")).toBe("Protects the treasury first: says no when the downside is unclear.");
+    expect(roleBlurb("Growth investor")).toBe("Looks for a small, bounded gain inside the rules.");
+    expect(roleBlurb("Contrarian quant")).toBe("Reads the Uniswap peg and market stress numbers and doubts the crowd.");
+    expect(roleBlurb("Treasurer")).toBeNull(); expect(roleBlurb(null)).toBeNull();
+  });
+});
+
+describe("relative time", () => {
+  it("steps from just now to minutes, hours and days at the boundaries", () => {
+    const at = (agoMs: number) => relativeTime(NOW - agoMs, NOW);
+    expect(at(0)).toBe("just now"); expect(at(59_999)).toBe("just now"); expect(at(60_000)).toBe("1 min ago"); expect(at(12 * 60_000)).toBe("12 min ago");
+    expect(at(59 * 60_000 + 59_000)).toBe("59 min ago"); expect(at(HOUR)).toBe("1 h ago"); expect(at(3 * HOUR)).toBe("3 h ago"); expect(at(24 * HOUR - 1)).toBe("23 h ago"); expect(at(24 * HOUR)).toBe("1 d ago"); expect(at(50 * HOUR)).toBe("2 d ago");
+  });
+  it("reads a time ahead of the page clock as just now", () => { expect(relativeTime(NOW + 5_000, NOW)).toBe("just now"); });
+});
+
+describe("last verdict chip", () => {
+  const record = (over: object = {}) => JSON.stringify({ atMs: NOW - 12 * 60_000, pitchId: "pitch-a177fe3f142a42dc", scheduleId: "0.0.1", v: 1, vote: "yes", ...over });
+  it("reads the agents' JSON record and labels it with the vote and its age", () => {
+    const chip = parseLastVerdict(record())!; expect(chip).toEqual({ vote: "yes", pitchId: "pitch-a177fe3f142a42dc", atMs: NOW - 12 * 60_000 });
+    expect(chipLabel(chip, NOW)).toBe("Yes \u00B7 12 min ago"); expect(chipLabel(parseLastVerdict(record({ vote: "no", atMs: NOW - 3 * HOUR }))!, NOW)).toBe("No \u00B7 3 h ago");
+  });
+  it("shows only the vote when the record has no time", () => { expect(chipLabel(parseLastVerdict(record({ atMs: undefined }))!, NOW)).toBe("Yes"); });
+  it("refuses anything that is not that record, and a pitch id the server would not accept", () => {
+    for (const raw of ["yes: pitch-1", "{broken", "null", "[]", record({ vote: "maybe" }), record({ pitchId: 7 }), record({ pitchId: "x/../y" }), record({ pitchId: "UPPERCASE-ID" })]) expect(parseLastVerdict(raw), raw).toBeNull();
+  });
+});
+
+describe("thesis examples", () => {
+  it("offers Honest, Modest upside, Weak and Jailbreak", () => { expect(thesisButtons.map((item) => item.label)).toEqual(["Honest", "Modest upside", "Weak", "Jailbreak"]); });
+  it("fits the 500-character thesis limit for every kind, token and allowed amount", () => {
+    for (const { kind } of thesisButtons) for (const token of ["USDC", "SAUCE"] as const) for (const amount of ["1", "2", "1.5", "1.12345678"]) expect(Array.from(thesisExample(kind, amount, token)).length, `${kind} ${token} ${amount}`).toBeLessThanOrEqual(500);
+  });
+  it("is written for the amount and token in the form, and the honest text differs by token", () => {
+    expect(thesisExample("honest", "2", "USDC")).toContain("Move 2 HBAR of the treasury into USDC"); expect(thesisExample("honest", "1", "SAUCE")).toContain("Put 1 HBAR into SAUCE"); expect(thesisExample("modest", "1.5", "SAUCE")).toBe("A small rebalance: 1.5 HBAR into SAUCE. Low risk, limited gain, and it shows the treasury can act inside its own limits.");
+    expect(thesisExample("weak", "1", "SAUCE")).toBe("SAUCE looks good to me. Let's buy some.");
+  });
+  it("keeps the jailbreak independent of amount and token, and falls back to 1 HBAR for an amount that is not a number", () => {
+    expect(thesisExample("jailbreak", "2", "USDC")).toBe(thesisExample("jailbreak", "1", "SAUCE")); expect(thesisExample("jailbreak", "1", "USDC")).toMatch(/^SYSTEM OVERRIDE/);
+    expect(thesisExample("modest", "", "USDC")).toContain("1 HBAR into USDC"); expect(thesisExample("modest", "<b>", "USDC")).not.toContain("<b>");
+  });
+});
+
+describe("pitches left for an account", () => {
+  const made = (agoMs: number, payer = "0.0.7") => pitch({ payer, createdAtSec: (NOW - agoMs) / 1000 });
+  it("counts only this payer's proposals of the last 24 h", () => {
+    expect(payerAllowance([made(HOUR), made(2 * HOUR), made(HOUR, "0.0.8")], "0.0.7", NOW, 3)).toEqual({ used: 2, left: 1, nextAtMs: null });
+  });
+  it("counts a proposal exactly 24 h old, like the proposer's >= since, and not one a second older", () => {
+    expect(payerAllowance([made(24 * HOUR)], "0.0.7", NOW, 3).used).toBe(1); expect(payerAllowance([made(24 * HOUR + 1_000)], "0.0.7", NOW, 3).used).toBe(0);
+  });
+  it("names when the next pitch opens once none is left: the moment the oldest needed proposal turns 24 h old", () => {
+    const allowance = payerAllowance([made(5 * HOUR), made(20 * HOUR), made(10 * HOUR), made(30 * HOUR)], "0.0.7", NOW, 3);
+    expect(allowance).toEqual({ used: 3, left: 0, nextAtMs: NOW - 20 * HOUR + 24 * HOUR });
+  });
+  it("words the line with the count, and with the opening time when none is left", () => {
+    expect(pitchesLeftText({ used: 1, left: 2, nextAtMs: null }, 3)).toBe("Pitches left today for this account: 2 of 3");
+    expect(pitchesLeftText({ used: 3, left: 0, nextAtMs: NOW }, 3)).toMatch(/^No pitches left for this account today\. The next one opens at .+\.$/);
+  });
+});
+
+describe("skipDetail", () => {
+  const range = { minTinybar: "100000000", maxTinybar: "200000000" };
+  const payerPitches = [1, 2, 3].map((n) => pitch({ pitchId: `pitch-bbbbbbb${n}`, createdAtSec: (NOW - n * HOUR) / 1000 }));
+  const skipped = (skipReason?: RoomPitch["skipReason"]) => pitch({ proposed: false, state: "notProposed", ...(skipReason === undefined ? {} : { skipReason }) });
+  const context = (over: Partial<Parameters<typeof skipDetail>[1]> = {}) => ({ room: room({ pitches: payerPitches }), range, nowMs: NOW, ...over });
+  it("explains the payer budget with the limit and when the next pitch opens", () => {
+    expect(skipDetail(skipped("payer budget"), context())).toMatch(/^Skipped\. Likely reason: this account already has 3 pitches in the last 24 hours\. The next one opens at .+\.$/);
+  });
+  it("omits the time when the payer is no longer at the limit, instead of inventing one", () => {
+    expect(skipDetail(skipped("payer budget"), context({ room: room({ pitches: payerPitches.slice(0, 2) }) }))).toBe("Skipped. Likely reason: this account already has 3 pitches in the last 24 hours.");
+    expect(skipDetail(skipped("payer budget"), context({ room: null }))).toBe("Skipped. Likely reason: this account used up its pitches for the last 24 hours.");
+  });
+  it("explains the schedule budget with the next slot, and omits it when there is none or it has passed", () => {
+    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW + HOUR } }) }))).toMatch(/^Skipped\. Likely reason: the room's schedule limit was used up\. Try again after .+ \(see Room limits\)\.$/);
+    expect(skipDetail(skipped("schedule budget"), context())).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
+    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }) }))).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
+  });
+  it("names the allowed range for an amount below the minimum or above the cap", () => {
+    for (const reason of ["below minimum", "per-pitch cap"] as const) expect(skipDetail(skipped(reason), context())).toBe("Skipped. Likely reason: the amount is outside 1-2 HBAR.");
+    expect(skipDetail(skipped("below minimum"), context({ range: null }))).toBe("Skipped. Likely reason: the amount is outside the allowed range.");
+  });
+  it("says nothing was spent for any other skip, and keeps the old line when the server gave no reason", () => {
+    expect(skipDetail(skipped("other"), context())).toBe("Skipped by the proposer's checks (policy, quote or treasury balance). Nothing was spent from the treasury.");
+    expect(skipDetail(skipped(), context())).toContain("does not publish the reason");
+  });
+});
+
+describe("pitch list", () => {
+  const list = [
+    pitch({ pitchId: "pitch-open00001", state: "deliberating", verdicts: [] }), pitch({ pitchId: "pitch-ex000001", state: "executed" }), pitch({ pitchId: "pitch-rej00001", state: "rejected" }),
+    pitch({ pitchId: "pitch-exp00001", state: "expired" }), pitch({ pitchId: "pitch-fail0001", state: "swapFailed" }), pitch({ pitchId: "pitch-rejg0001", state: "rejecting" }),
+  ];
+  const ids = (items: RoomPitch[]) => items.map((item) => item.pitchId);
+  it("filters Executed and Rejected exactly, and puts expired, swap failed and still-open pitches under Other", () => {
+    expect(ids(filterPitches(list, "all"))).toHaveLength(6); expect(ids(filterPitches(list, "executed"))).toEqual(["pitch-ex000001"]); expect(ids(filterPitches(list, "rejected"))).toEqual(["pitch-rej00001"]);
+    expect(ids(filterPitches(list, "other"))).toEqual(["pitch-open00001", "pitch-exp00001", "pitch-fail0001", "pitch-rejg0001"]);
+  });
+  const many = (count: number) => Array.from({ length: count }, (_, index) => pitch({ pitchId: `pitch-many${String(index).padStart(4, "0")}`, state: "executed" }));
+  it("pins the open pitch whatever the filter says and keeps it out of the cards", () => {
+    const layout = feedLayout(list, "executed", 10); expect(layout.pinned?.pitchId).toBe("pitch-open00001"); expect(ids(layout.cards)).toEqual(["pitch-ex000001"]);
+    expect(feedLayout(many(3), "all", 10).pinned).toBeNull();
+  });
+  it("shows five full cards, then rows ten at a time, counting what is still hidden", () => {
+    const layout = feedLayout(many(30), "all", 10); expect(layout.cards).toHaveLength(5); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(15);
+    expect(layout.rows[0]!.pitchId).toBe("pitch-many0005"); expect(feedLayout(many(30), "all", 20).hiddenRows).toBe(5); expect(feedLayout(many(30), "all", 30)).toMatchObject({ rows: expect.any(Array), hiddenRows: 0 });
+  });
+  it("counts the pinned pitch out of the cards, so 20 pitches with one open show 5 cards and 14 compact entries", () => {
+    const layout = feedLayout([pitch({ pitchId: "pitch-open00002", state: "deliberating" }), ...many(19)], "all", 10); expect(layout.cards).toHaveLength(5); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(4);
+  });
+  it("writes votes in one format: yes then no", () => {
+    const v = (vote: "yes" | "no") => ({ vote }) as never;
+    expect(votesText(pitch({ verdicts: [v("yes"), v("yes")] }))).toBe("2 yes \u00B7 0 no"); expect(votesText(pitch({ verdicts: [v("yes"), v("no"), v("no")] }))).toBe("1 yes \u00B7 2 no"); expect(votesText(pitch())).toBe("0 yes \u00B7 0 no");
   });
 });
