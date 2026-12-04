@@ -316,6 +316,21 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     return null;
   }
 
+  /** The consensus outcome of one account-create transaction, from its own id: null while the mirror node has no record of it. A duplicate-submission record is not an outcome. */
+  async accountCreateResult(transactionId: string): Promise<{ result: string; accountId: string | null } | null> {
+    if (!/^0\.0\.\d+@\d+\.\d+$/.test(transactionId)) throw new Error("account-create transaction id is invalid");
+    const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
+    if (response.status === 404) return null;
+    const body = await response.json() as Json;
+    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const creates = array(body.transactions, "transactions").filter((transaction) => transaction.name === "CRYPTOCREATEACCOUNT" && transaction.scheduled !== true && (transaction.nonce === undefined || transaction.nonce === 0) && transaction.result !== "DUPLICATE_TRANSACTION");
+    if (creates.length === 0) return null;
+    const create = creates.find((transaction) => transaction.result === "SUCCESS") ?? creates[0]!;
+    if (typeof create.result !== "string") throw new Error("mirror account create transaction is invalid");
+    const accountId = typeof create.entity_id === "string" && /^0\.0\.\d+$/.test(create.entity_id) ? create.entity_id : null;
+    return { result: create.result, accountId: create.result === "SUCCESS" ? accountId : null };
+  }
+
   async transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null> {
     const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;

@@ -85,7 +85,8 @@ shell.form.addEventListener("submit", async (event) => {
 });
 
 /** Each cycle runs alone: a slow response never stacks another request behind it. Its freshness is tracked, so a failing or silent poll marks its panels instead of leaving old data looking live. */
-const polls: Record<"committee" | "room" | "pitch", PollState> = { committee: newPoll(30_000), room: newPoll(5_000), pitch: newPoll(2_000) };
+const startedAtMs = Date.now();
+const polls: Record<"committee" | "room" | "pitch", PollState> = { committee: newPoll(30_000, startedAtMs), room: newPoll(5_000, startedAtMs), pitch: newPoll(2_000, startedAtMs) };
 function paintStale(): void {
   const at = Date.now();
   renderStale(shell.stale.committee, "Committee and market", pollIsStale(polls.committee, at));

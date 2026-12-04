@@ -51,4 +51,11 @@ describe("client polling", () => {
     await vi.advanceTimersByTimeAsync(10_000); expect(room().hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(6_000); expect(room().hidden).toBe(false); expect(room().textContent).toContain("data stale - retrying");
   });
+  it("marks a poll whose very first request never completes as stale after three intervals from that attempt", async () => {
+    vi.stubGlobal("fetch", (path: string) => path === "/api/room" ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } })));
+    await import("./client.js");
+    const room = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[1]!;
+    await vi.advanceTimersByTimeAsync(15_000); expect(room().hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000); expect(room().hidden).toBe(false); expect(room().textContent).toContain("data stale - retrying");
+  });
 });

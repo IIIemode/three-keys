@@ -1,4 +1,4 @@
-import { chmod, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,19 +24,38 @@ describe("web file stores", () => {
     const store = new FileIpLimitStore(join(await dir(), "ip.json")); await store.save({ "1.2.3.4": [1, 2] }); await expect(store.read()).resolves.toEqual({ "1.2.3.4": [1, 2] });
   });
   it("starts the visitor store empty and keeps both of two concurrent saves", async () => {
-    const path = join(await dir(), "visitors.json"); const store = new FileVisitorStore(path);
+    const path = join(await dir(), "visitors.json"); const store = new FileVisitorStore(path, `${path}.attempts`);
     await expect(store.accountFor("02aa")).resolves.toBeNull();
     await Promise.all([store.save("02aa", "0.0.11"), store.save("02bb", "0.0.12")]);
-    const reopened = new FileVisitorStore(path);
+    const reopened = new FileVisitorStore(path, `${path}.attempts`);
     await expect(reopened.accountFor("02aa")).resolves.toBe("0.0.11"); await expect(reopened.accountFor("02bb")).resolves.toBe("0.0.12");
   });
   it("knows which accounts it created", async () => {
-    const store = new FileVisitorStore(join(await dir(), "visitors.json")); await store.save("02aa", "0.0.11");
+    const store = new FileVisitorStore(join(await dir(), "visitors.json"), join(await dir(), "attempts.json")); await store.save("02aa", "0.0.11");
     await expect(store.hasAccount("0.0.11")).resolves.toBe(true); await expect(store.hasAccount("0.0.99")).resolves.toBe(false);
+  });
+  const attempt = { publicKey: "02aa", transactionId: "0.0.5@100.000000001", startedAtMs: 1_000 };
+  it("keeps an open creation attempt across a restart and drops it when the account is saved", async () => {
+    const base = await dir(); const open = () => new FileVisitorStore(join(base, "visitors.json"), join(base, "attempts.json"));
+    await expect(open().attemptFor("02aa")).resolves.toBeNull();
+    await open().beginAttempt(attempt); await expect(open().attemptFor("02aa")).resolves.toEqual(attempt);
+    const store = open(); await store.save("02aa", "0.0.11");
+    await expect(store.attemptFor("02aa")).resolves.toBeNull(); await expect(open().attemptFor("02aa")).resolves.toBeNull(); await expect(open().accountFor("02aa")).resolves.toBe("0.0.11");
+  });
+  it("clears one key's attempt and leaves another's", async () => {
+    const base = await dir(); const store = new FileVisitorStore(join(base, "visitors.json"), join(base, "attempts.json"));
+    await store.beginAttempt(attempt); await store.beginAttempt({ ...attempt, publicKey: "02bb" }); await store.clearAttempt("02aa");
+    await expect(store.attemptFor("02aa")).resolves.toBeNull(); await expect(store.attemptFor("02bb")).resolves.toMatchObject({ publicKey: "02bb" });
+  });
+  it("answers 503 for a corrupt attempts file and keeps the account file's shape free of attempts", async () => {
+    const base = await dir(); await writeFile(join(base, "attempts.json"), JSON.stringify({ "02aa": { publicKey: "02zz", transactionId: "x", startedAtMs: 1 } }));
+    await expect(new FileVisitorStore(join(base, "visitors.json"), join(base, "attempts.json")).attemptFor("02aa")).rejects.toMatchObject({ status: 503 });
+    const clean = await dir(); const store = new FileVisitorStore(join(clean, "visitors.json"), join(clean, "attempts.json")); await store.beginAttempt(attempt);
+    await expect(readFile(join(clean, "visitors.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
   });
   it("answers 503 for a corrupt visitor file", async () => {
     const path = join(await dir(), "visitors.json"); await writeFile(path, "[]");
-    await expect(new FileVisitorStore(path).accountFor("02aa")).rejects.toMatchObject({ status: 503 });
+    await expect(new FileVisitorStore(path, `${path}.attempts`).accountFor("02aa")).rejects.toMatchObject({ status: 503 });
   });
 });
 

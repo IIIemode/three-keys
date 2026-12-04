@@ -59,9 +59,12 @@ describe("lastVerdictText", () => {
 });
 
 describe("poll freshness", () => {
-  const poll = newPoll(5_000);
+  const poll = newPoll(5_000, NOW);
   it("is not stale before the first answer is overdue, and fresh right after one", () => {
     expect(pollIsStale(poll, NOW)).toBe(false); expect(pollIsStale(pollSucceeded(poll, NOW), NOW + 1_000)).toBe(false);
+  });
+  it("is stale once the first attempt has gone three intervals without any answer, and not at exactly three", () => {
+    expect(pollIsStale(poll, NOW + 15_000)).toBe(false); expect(pollIsStale(poll, NOW + 15_001)).toBe(true);
   });
   it("is stale once the last good answer is older than three intervals, and not at exactly three", () => {
     const ok = pollSucceeded(poll, NOW); expect(pollIsStale(ok, NOW + 15_000)).toBe(false); expect(pollIsStale(ok, NOW + 15_001)).toBe(true);

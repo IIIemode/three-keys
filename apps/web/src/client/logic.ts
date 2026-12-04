@@ -85,13 +85,13 @@ export const outcomeDetail: Record<RoomPitch["state"], string> = {
   notProposed: "The proposer drops requests that are over its limits or fail its policy and does not publish the reason.",
 };
 
-/** The freshness of one background poll: when it last succeeded and how its latest attempt ended. */
-export type PollState = { intervalMs: number; lastOkAtMs: number | null; lastError: string | null };
+/** The freshness of one background poll: when it started, when it last succeeded and how its latest attempt ended. */
+export type PollState = { intervalMs: number; firstAttemptAtMs: number; lastOkAtMs: number | null; lastError: string | null };
 export const STALE_AFTER_INTERVALS = 3;
-export const newPoll = (intervalMs: number): PollState => ({ intervalMs, lastOkAtMs: null, lastError: null });
+export const newPoll = (intervalMs: number, firstAttemptAtMs: number): PollState => ({ intervalMs, firstAttemptAtMs, lastOkAtMs: null, lastError: null });
 export const pollSucceeded = (poll: PollState, nowMs: number): PollState => ({ ...poll, lastOkAtMs: nowMs, lastError: null });
 export const pollFailed = (poll: PollState, message: string): PollState => ({ ...poll, lastError: message });
-/** Data is stale when the latest request failed or the last good answer is older than three polling intervals. */
+/** Data is stale when the latest request failed or the last good answer (or, before any, the first attempt) is older than three polling intervals. */
 export function pollIsStale(poll: PollState, nowMs: number): boolean {
-  return poll.lastError !== null || (poll.lastOkAtMs !== null && nowMs - poll.lastOkAtMs > STALE_AFTER_INTERVALS * poll.intervalMs);
+  return poll.lastError !== null || nowMs - (poll.lastOkAtMs ?? poll.firstAttemptAtMs) > STALE_AFTER_INTERVALS * poll.intervalMs;
 }

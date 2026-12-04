@@ -85,11 +85,32 @@ export interface ClockPort {
 }
 
 /** Web onboarding ports. No SDK, filesystem, or HTTP belongs in this use case. */
-export interface SponsorLedgerPort { createVisitor(publicKey: string): Promise<string>; }
-export interface VisitorStorePort { accountFor(publicKey: string): Promise<string | null>; save(publicKey: string, accountId: string): Promise<void>; hasAccount(accountId: string): Promise<boolean>; }
+export interface SponsorLedgerPort {
+  /** The id the next creation will carry, fixed before anything is sent so that an unknown outcome can be settled by asking about this very transaction. */
+  newTransactionId(): string;
+  createVisitor(publicKey: string, transactionId: string): Promise<string>;
+}
+/** A creation that was started and has not yet been recorded as an account: the sponsor may or may not have paid for it. */
+export type CreateAttempt = { publicKey: string; transactionId: string; startedAtMs: number };
+export interface VisitorStorePort {
+  accountFor(publicKey: string): Promise<string | null>;
+  /** Records the account and drops the key's open attempt. */
+  save(publicKey: string, accountId: string): Promise<void>;
+  attemptFor(publicKey: string): Promise<CreateAttempt | null>;
+  /** Durable before the sponsor is called. */
+  beginAttempt(attempt: CreateAttempt): Promise<void>;
+  clearAttempt(publicKey: string): Promise<void>;
+  hasAccount(accountId: string): Promise<boolean>;
+}
 export interface IpLimitStorePort { read(): Promise<Record<string, number[]>>; save(value: Record<string, number[]>): Promise<void>; }
-/** The account the sponsor already created for this public key (as the mirror node sees it), or null. */
-export interface SponsoredAccountLookupPort { sponsoredAccountFor(publicKey: string): Promise<string | null>; }
+/** What the mirror node shows for one account-create transaction: its result and, on success, the new account. */
+export type AccountCreateResult = { result: string; accountId: string | null };
+export interface SponsoredAccountLookupPort {
+  /** The account the sponsor already created for this public key (as the mirror node sees it), or null. */
+  sponsoredAccountFor(publicKey: string): Promise<string | null>;
+  /** The consensus result of this exact transaction, or null while the mirror node has no record of it. */
+  accountCreateResult(transactionId: string): Promise<AccountCreateResult | null>;
+}
 export interface AccountCreateCounterPort { createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number>; }
 export type AccountCounts = { hour: number; day: number; total: number };
 export interface AccountCountsPort { read(nowMs: number): Promise<AccountCounts>; }
