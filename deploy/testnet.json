@@ -7,17 +7,20 @@
     "claude": {
       "hederaPubkey": "024ccb19f5f8a4620465e0b50e56494eb023a7cc1224bbec588750648e18a36a4f",
       "slot": "A",
-      "feeAccount": "0.0.11719236"
+      "feeAccount": "0.0.11719236",
+      "model": "anthropic/claude-sonnet-5.5"
     },
     "gpt": {
       "hederaPubkey": "0246bbc43ae9994f07b9a5e609b38ae11f01ebb7b1fdc58f023a4e52aa0afaa57c",
       "slot": "B",
-      "feeAccount": "0.0.11719237"
+      "feeAccount": "0.0.11719237",
+      "model": "gpt-6.2-sol"
     },
     "gemini": {
       "hederaPubkey": "02eb6a24d9cd1dfd7b391461c9f0fc115ab355bd67934869bba7ed7867fece8637",
       "slot": "C",
-      "feeAccount": "0.0.11719238"
+      "feeAccount": "0.0.11719238",
+      "model": "google/gemini-4-argon"
     }
   },
   "topics": {

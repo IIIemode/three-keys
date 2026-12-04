@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { startup } from "../../apps/agent/src/main.ts";
 import { EnsNameService, MirrorClient } from "../../packages/infrastructure/src/index.ts";
-import { config as fixturePolicy } from "../../packages/domain/src/policyFixture.ts";
+import { policy as buildPolicy } from "./policy.ts";
 import { MIRROR, S1_STATE_FILE, loadDeploy, sleep } from "./lib.ts";
 
 const deploy = loadDeploy();
@@ -15,17 +15,7 @@ const keysBySlot: Record<string, string> = JSON.parse(readFileSync(S1_STATE_FILE
 const slot: Record<string, string> = { claude: "A", gpt: "B", gemini: "C" };
 
 // Real treasury/router/token addresses from spikes/s2/NOTES.md (long-zero EVM forms of the Hedera ids).
-const policy = {
-  ...fixturePolicy,
-  treasuryAccountId: deploy.treasury as string,
-  treasuryEvmAddress: "0x0000000000000000000000000000000000b2c854",
-  routerEvmAddress: "0x0000000000000000000000000000000000004b40",
-  whbarEvmAddress: "0x0000000000000000000000000000000000003ad2",
-  tokenEvmAddress: { USDC: "0x0000000000000000000000000000000000001549", SAUCE: "0x0000000000000000000000000000000000120f46" },
-  perPitchCapTinybar: 500_000_000n,
-  dailyCapTinybar: 2_000_000_000n,
-  maxGas: 300_000n,
-};
+const policy = buildPolicy(deploy.treasury as string);
 
 const names = new EnsNameService(process.env.ETH_RPC_URL ?? "https://ethereum-sepolia-rpc.publicnode.com");
 const mirror = new MirrorClient(MIRROR);
