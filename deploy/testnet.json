@@ -137,6 +137,10 @@
       {
         "step": "records threekeys.eth: agent-endpoint[web]",
         "hash": "0xe66c08cf99022074e8ad7012aa33082afe15dbdbcdeea2b65ae892c508a0c5d1"
+      },
+      {
+        "step": "records gemini.threekeys.eth: agent-context",
+        "hash": "0xc0caae6f2d99883d4a80be5715833a8bfe146a99b5718d066a56237234136438"
       }
     ],
     "parentExpiry": 1801504044,
