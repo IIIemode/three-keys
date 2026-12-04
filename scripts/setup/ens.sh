@@ -176,6 +176,10 @@ PARENT_RECORDS=(
 )
 HEARTBEATS=$(jq -r '.topics.heartbeats // empty' "$DEPLOY")
 if [ -n "$HEARTBEATS" ]; then PARENT_RECORDS+=(hcs-heartbeats "$HEARTBEATS"); fi
+# ENSIP-26 agent endpoint: the live pitch room, from the committed web config.
+WEB_CONFIG="$(dirname "$DEPLOY")/web.json"
+DEMO_URL=$([ -f "$WEB_CONFIG" ] && jq -r '.publicUrl // empty' "$WEB_CONFIG" || true)
+if [ -n "$DEMO_URL" ]; then PARENT_RECORDS+=("agent-endpoint[web]" "$DEMO_URL"); fi
 ensure_records "$PARENT_NAME" "$PARENT_RESOLVER" "${PARENT_RECORDS[@]}"
 for l in $LABELS; do
   ensure_records "$(agent_name "$l")" "$(agent_resolver "$l")" \

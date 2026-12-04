@@ -129,6 +129,10 @@
       {
         "step": "records threekeys.eth: hcs-heartbeats",
         "hash": "0x141d55d8b63a1cae519b142c5d35b413a371b8a25f481b47c680fd7db1ebf660"
+      },
+      {
+        "step": "records threekeys.eth: agent-endpoint[web]",
+        "hash": "0x9a8748cbef08c4ccce890be1cab16d2c5309276436b66c27ef6616d16aebf00b"
       }
     ],
     "parentExpiry": 1801504044,
