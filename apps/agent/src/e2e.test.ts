@@ -185,6 +185,8 @@ describe("offline committee e2e", () => {
     await proposer.tick();
     expect(world.llmCalls).toEqual(new Map([["claude", 0], ["gpt", 0], ["gemini", 0]]));
     expect(world.messageTopics.get(topics.verdicts)).toHaveLength(3);
+    const verdicts = world.messageTopics.get(topics.verdicts)!.map((message) => JSON.parse(Buffer.from(message.messageBase64, "base64").toString()).payload as VerdictPayload);
+    expect(verdicts.every((verdict) => verdict.reasons.includes("PEG"))).toBe(true);
     expect(world.schedules.get("0.0.123")!.signers).toEqual([]);
     expect(world.journal.proposals[0]).toMatchObject({ state: "rejected", reasons: ["yes:0", "no:2"] });
   });
