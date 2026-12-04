@@ -1,7 +1,7 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import { buildPitch } from "@three-keys/domain";
-import { isFinal, roomGate } from "./client/logic.js";
-import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, tickCountdowns } from "./client/render.js";
+import { isFinal, newPoll, pollFailed, pollIsStale, pollSucceeded, roomGate, type PollState } from "./client/logic.js";
+import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderStale, tickCountdowns } from "./client/render.js";
 import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
 import type { CommitteeView, StatsView } from "./views.js";
 
@@ -56,7 +56,7 @@ async function refreshRoom(): Promise<void> {
 async function refreshPitch(): Promise<void> {
   const id = state.pitchId; if (id === null || (state.pitch !== null && isFinal(state.pitch.state))) return;
   try { const pitch = await api<RoomPitch>(`/api/pitch/${encodeURIComponent(id)}`); if (state.pitchId === id) state.pitch = pitch; }
-  catch (cause) { if (state.pitchId === id && cause instanceof Error && cause.message === "pitch not found") state.pitch = null; }
+  catch (cause) { if (!(cause instanceof Error && cause.message === "pitch not found")) throw cause; if (state.pitchId === id) state.pitch = null; }
   paintPitch();
 }
 
@@ -84,12 +84,24 @@ shell.form.addEventListener("submit", async (event) => {
   finally { state.submitting = false; syncForm(); }
 });
 
-/** Each cycle runs alone: a slow response never stacks another request behind it. */
-function every(intervalMs: number, cycle: () => Promise<void>): void {
+/** Each cycle runs alone: a slow response never stacks another request behind it. Its freshness is tracked, so a failing or silent poll marks its panels instead of leaving old data looking live. */
+const polls: Record<"committee" | "room" | "pitch", PollState> = { committee: newPoll(30_000), room: newPoll(5_000), pitch: newPoll(2_000) };
+function paintStale(): void {
+  const at = Date.now();
+  renderStale(shell.stale.committee, "Committee and market", pollIsStale(polls.committee, at));
+  renderStale(shell.stale.room, "Limits, counters and feed", pollIsStale(polls.room, at));
+  renderStale(shell.stale.pitch, "Your pitch", state.pitchId !== null && pollIsStale(polls.pitch, at));
+}
+function every(key: keyof typeof polls, cycle: () => Promise<void>): void {
   let running = false;
-  const run = async (): Promise<void> => { if (running) return; running = true; try { await cycle(); } catch { /* the next cycle retries; the last drawn data stays */ } finally { running = false; } };
-  void run(); setInterval(() => void run(), intervalMs);
+  const run = async (): Promise<void> => {
+    if (running) return; running = true;
+    try { await cycle(); polls[key] = pollSucceeded(polls[key], Date.now()); }
+    catch (cause) { polls[key] = pollFailed(polls[key], cause instanceof Error ? cause.message : "request failed"); }
+    finally { running = false; paintStale(); }
+  };
+  void run(); setInterval(() => void run(), polls[key].intervalMs);
 }
 renderAccount(shell, state.visitor); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
-every(30_000, refreshCommittee); every(5_000, refreshRoom); every(2_000, refreshPitch);
-setInterval(() => { tickCountdowns(shell.discussion, nowMs()); syncForm(); }, 1_000);
+every("committee", refreshCommittee); every("room", refreshRoom); every("pitch", refreshPitch);
+setInterval(() => { tickCountdowns(shell.discussion, nowMs()); syncForm(); paintStale(); }, 1_000);

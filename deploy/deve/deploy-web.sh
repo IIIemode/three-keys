@@ -53,7 +53,8 @@ smoke() {
       body=$(curl --silent --max-time 10 --write-out $'\n%{http_code}' "${public_url}/api/health" || true)
       status=${body##*$'\n'}
       echo "public /api/health -> ${status}: ${body%$'\n'*}"
-      if [[ $status == 200 ]]; then echo "smoke check passed"; return 0; fi
+      # A 200 alone is not proof: a placeholder site or a stale proxy also answers 200.
+      if [[ $status == 200 && ${body%$'\n'*} == '{"ok":true,'* ]]; then echo "smoke check passed"; return 0; fi
     fi
     sleep 5
   done

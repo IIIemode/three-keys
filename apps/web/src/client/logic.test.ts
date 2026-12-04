@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { formatDuration, formatHbar, isAutomaticReason, isFinal, reasonText, roomGate, verdictSlots } from "./logic.js";
+import { formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, pollFailed, pollIsStale, pollSucceeded, reasonText, roomGate, verdictSlots } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
@@ -46,7 +46,7 @@ describe("text helpers", () => {
     expect(verdictSlots(members, verdicts).map((slot) => slot.verdict === null ? null : (slot.verdict as { agent: string }).agent)).toEqual(["claude", null, "gemini"]);
   });
   it("treats executed, swapFailed, rejected, expired and notProposed as final", () => {
-    expect(["executed", "swapFailed", "rejected", "expired", "notProposed"].every((state) => isFinal(state as never))).toBe(true); expect(["waiting", "deliberating", "settling"].some((state) => isFinal(state as never))).toBe(false);
+    expect(["executed", "swapFailed", "rejected", "expired", "notProposed"].every((state) => isFinal(state as never))).toBe(true); expect(["waiting", "deliberating", "settling", "rejecting"].some((state) => isFinal(state as never))).toBe(false);
   });
 });
 
@@ -55,5 +55,21 @@ describe("lastVerdictText", () => {
     const { lastVerdictText } = await import("./logic.js");
     expect(lastVerdictText('{"atMs":1796353953496,"pitchId":"pitch-a177fe3f142a42dc98339873b57fac5d","scheduleId":"0.0.1","v":1,"vote":"no"}')).toMatch(/^No on pitch-a177fe3f142a…/);
     expect(lastVerdictText("yes: pitch-1")).toBe("yes: pitch-1"); expect(lastVerdictText("{broken")).toBe("{broken");
+  });
+});
+
+describe("poll freshness", () => {
+  const poll = newPoll(5_000);
+  it("is not stale before the first answer is overdue, and fresh right after one", () => {
+    expect(pollIsStale(poll, NOW)).toBe(false); expect(pollIsStale(pollSucceeded(poll, NOW), NOW + 1_000)).toBe(false);
+  });
+  it("is stale once the last good answer is older than three intervals, and not at exactly three", () => {
+    const ok = pollSucceeded(poll, NOW); expect(pollIsStale(ok, NOW + 15_000)).toBe(false); expect(pollIsStale(ok, NOW + 15_001)).toBe(true);
+  });
+  it("is stale as soon as the latest request failed, even with a fresh older answer", () => {
+    expect(pollIsStale(pollFailed(pollSucceeded(poll, NOW), "offline"), NOW + 100)).toBe(true); expect(pollIsStale(pollFailed(poll, "offline"), NOW)).toBe(true);
+  });
+  it("recovers with the next good answer", () => {
+    expect(pollIsStale(pollSucceeded(pollFailed(pollSucceeded(poll, NOW), "offline"), NOW + 6_000), NOW + 6_000)).toBe(false);
   });
 });

@@ -56,7 +56,7 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting" }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },
@@ -154,9 +154,10 @@ export class RoomIndexer {
           if (result === null) delete pitch.outcome; else pitch.outcome = result;
           // The execution of the schedule is not a payment: only a SUCCESS inner CONTRACTCALL is.
           pitch.state = result === null ? "settling" : result === "SUCCESS" ? "executed" : "swapFailed";
-        } else if (schedule.deleted || counted.outcome === "rejected") pitch.state = "rejected";
+        } else if (schedule.deleted) pitch.state = "rejected";
         else if (schedule.expirationSec !== null && Number(schedule.expirationSec) + EXPIRY_GRACE_SEC < nowSec) pitch.state = "expired";
-        else pitch.state = "deliberating";
+        // Two no votes are not a deletion: the schedule stays open, and stays polled, until the mirror node says it is deleted.
+        else pitch.state = counted.outcome === "rejected" ? "rejecting" : "deliberating";
       } catch { /* keep the last known state; the next tick retries this pitch */ }
     }
   }

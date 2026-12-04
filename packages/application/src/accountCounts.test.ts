@@ -10,12 +10,17 @@ describe("SponsorAccountCounts", () => {
     expect(await counts.read(clock.value)).toEqual({ hour: 1, day: 4, total: 9 }); await counts.read(clock.value + 9_000); expect(calls).toBe(3);
     clock.value += 11_000; await counts.read(clock.value); expect(calls).toBe(6); expect(Math.min(...since)).toBe(100_000_000 - 50 * 86_400_000);
   });
-  it("keeps the last known value when the mirror fails and starts from zero before any success", async () => {
+  it("answers 503 before the first successful load instead of counting zero", async () => {
+    const counts = new SponsorAccountCounts({ mirror: { createdBySponsorSince: async () => { throw new Error("mirror down"); } }, clock: { nowMs: () => 1000 }, sponsorAccountId: "0.0.5" });
+    await expect(counts.read(1000)).rejects.toMatchObject({ status: 503, message: "account limits not loaded yet" }); expect(counts.snapshot().asOf).toBeNull();
+  });
+  it("keeps the last value for ten minutes after a failed refresh and answers 503 beyond that", async () => {
     let fail = false; const clock = { value: 0 };
     const counts = new SponsorAccountCounts({ mirror: { createdBySponsorSince: async () => { if (fail) throw new Error("mirror down"); return 3; } }, clock: { nowMs: () => clock.value }, sponsorAccountId: "0.0.5" });
-    fail = true; expect(await counts.read(1000)).toEqual({ hour: 0, day: 0, total: 0 }); expect(counts.snapshot().asOf).toBeNull();
-    fail = false; clock.value = 20_000; expect(await counts.read(20_000)).toEqual({ hour: 3, day: 3, total: 3 });
-    fail = true; clock.value = 40_000; expect(await counts.read(40_000)).toEqual({ hour: 3, day: 3, total: 3 });
+    clock.value = 20_000; expect(await counts.read(20_000)).toEqual({ hour: 3, day: 3, total: 3 });
+    fail = true; clock.value = 20_000 + 600_000; expect(await counts.read(clock.value)).toEqual({ hour: 3, day: 3, total: 3 });
+    clock.value = 20_000 + 600_001; await expect(counts.read(clock.value)).rejects.toMatchObject({ status: 503, message: "account limits are stale" });
+    fail = false; clock.value += 1000; expect(await counts.read(clock.value)).toEqual({ hour: 3, day: 3, total: 3 });
   });
   it("shares one refresh between concurrent readers", async () => {
     let calls = 0; const counts = new SponsorAccountCounts({ mirror: { createdBySponsorSince: async () => { calls += 1; await new Promise((resolve) => setTimeout(resolve, 5)); return 1; } }, clock: { nowMs: () => 5 }, sponsorAccountId: "0.0.5" });
@@ -48,6 +53,13 @@ describe("MarketWatcher", () => {
     let fail = false; const watcher = new MarketWatcher({ holdings, market: { readPeg: async () => { if (fail) throw new Error("rpc"); return reading; }, readStress: async () => { throw new Error("rpc"); } }, treasuryAccountId: () => "0.0.50", tokens: [], maxPegDeviationBps: 50, nowMs: () => 7 });
     await watcher.tick(); fail = true; await watcher.tick();
     expect(watcher.snapshot().peg).not.toBeNull(); expect(watcher.snapshot().stress).toBeNull();
+  });
+  it("marks the peg and stress readings stale after five minutes without a good read, never before", async () => {
+    let fail = false; const clock = { value: 1_000_000 };
+    const watcher = new MarketWatcher({ holdings, market: { readPeg: async () => { if (fail) throw new Error("rpc"); return { ...reading, fetchedAtMs: clock.value }; }, readStress: async () => { if (fail) throw new Error("rpc"); return { ...stress, fetchedAtMs: clock.value }; } }, treasuryAccountId: () => "0.0.50", tokens: [], maxPegDeviationBps: 50, nowMs: () => clock.value });
+    await watcher.tick(); fail = true; clock.value += 300_000; await watcher.tick();
+    expect(watcher.snapshot().peg).toMatchObject({ ok: true, fetchedAtMs: 1_000_000, stale: false }); expect(watcher.snapshot().stress).toMatchObject({ fetchedAtMs: 1_000_000, stale: false });
+    clock.value += 1; expect(watcher.snapshot().peg).toMatchObject({ ok: true, stale: true }); expect(watcher.snapshot().stress).toMatchObject({ stale: true });
   });
   it("formats units without floating point", () => { expect(formatUnits(123_456_789n, 8, 4)).toBe("1.2345"); expect(formatUnits(5n, 6)).toBe("0.00"); });
 });

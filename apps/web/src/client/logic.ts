@@ -69,12 +69,14 @@ export function isFinal(state: RoomPitch["state"]): boolean { return (finalState
 
 export const outcomeHeadline: Record<RoomPitch["state"], string> = {
   waiting: "Waiting for the proposer", deliberating: "The committee is deciding", settling: "Approved - waiting for the swap result",
+  rejecting: "Rejected - waiting for the schedule to be deleted",
   executed: "Executed: the treasury paid", swapFailed: "Approved, but the swap failed", rejected: "Rejected by the committee",
   expired: "Expired before two signatures", notProposed: "The proposer did not open a schedule",
 };
 export const outcomeDetail: Record<RoomPitch["state"], string> = {
   waiting: "Your signed request is on HCS. The proposer opens a scheduled transaction within seconds.",
   deliberating: "Each agent decodes the schedule from the mirror node, runs the policy, then asks its model for a yes or no.",
+  rejecting: "Two agents voted no. The schedule is still open on the network until the proposer's deletion shows up on the mirror node.",
   settling: "Two signatures executed the schedule. The swap result is not on the mirror node yet.",
   executed: "The inner CONTRACTCALL returned SUCCESS: HBAR moved from the treasury into the swap.",
   swapFailed: "Two agents signed and the schedule ran, but the inner swap did not succeed, so nothing was paid out.",
@@ -82,3 +84,14 @@ export const outcomeDetail: Record<RoomPitch["state"], string> = {
   expired: "The schedule reached its expiration without two signatures. No funds moved.",
   notProposed: "The proposer drops requests that are over its limits or fail its policy and does not publish the reason.",
 };
+
+/** The freshness of one background poll: when it last succeeded and how its latest attempt ended. */
+export type PollState = { intervalMs: number; lastOkAtMs: number | null; lastError: string | null };
+export const STALE_AFTER_INTERVALS = 3;
+export const newPoll = (intervalMs: number): PollState => ({ intervalMs, lastOkAtMs: null, lastError: null });
+export const pollSucceeded = (poll: PollState, nowMs: number): PollState => ({ ...poll, lastOkAtMs: nowMs, lastError: null });
+export const pollFailed = (poll: PollState, message: string): PollState => ({ ...poll, lastError: message });
+/** Data is stale when the latest request failed or the last good answer is older than three polling intervals. */
+export function pollIsStale(poll: PollState, nowMs: number): boolean {
+  return poll.lastError !== null || (poll.lastOkAtMs !== null && nowMs - poll.lastOkAtMs > STALE_AFTER_INTERVALS * poll.intervalMs);
+}

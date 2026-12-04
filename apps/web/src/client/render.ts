@@ -20,6 +20,7 @@ export type Shell = {
   root: HTMLElement; committee: HTMLElement; market: HTMLElement; limits: HTMLElement; counters: HTMLElement; account: HTMLElement; gate: HTMLElement; status: HTMLElement; pow: HTMLProgressElement;
   form: HTMLFormElement; amount: HTMLInputElement; target: HTMLSelectElement; thesis: HTMLTextAreaElement; count: HTMLElement; send: HTMLButtonElement; getAccount: HTMLButtonElement;
   discussion: HTMLElement; feed: HTMLElement; links: HTMLElement;
+  stale: { committee: HTMLElement; room: HTMLElement; pitch: HTMLElement };
 };
 
 /** Built once. Polling replaces the children of the data panels only, so the form, its text and focus are never touched. */
@@ -41,14 +42,16 @@ export function buildShell(mount: HTMLElement): Shell {
   const send = el("button", "primary", "Submit signed pitch"); send.type = "submit"; send.disabled = true;
   const field = (label: string, id: string, input: HTMLElement, extra?: Node): HTMLElement => { const wrap = el("div", "field"); const name = el("label", undefined, label); name.htmlFor = id; wrap.append(name, input); if (extra !== undefined) wrap.append(extra); return wrap; };
   const pair = el("div", "pair"); pair.append(field("Amount (HBAR, 1-2)", "amount", amount), field("Swap into", "target", target));
-  form.append(el("h2", undefined, "Pitch the committee"), el("p", "muted", "No wallet needed. A testnet account is created for you; its key never leaves this browser and the server only relays your signed bytes."), account, pow, pair, field("Thesis", "thesis", thesis, count), gate, send, status);
+  form.append(el("h2", undefined, "Pitch the committee"), el("p", "muted", "No wallet needed. A testnet account is created for you; its private key never leaves this browser, and the server only relays bytes you already signed and cannot alter them."), account, pow, pair, field("Thesis", "thesis", thesis, count), gate, send, status);
   account.append(getAccount);
 
   const discussion = el("section", "discussion"); const feed = el("section", "feed");
   const split = el("div", "split"); const side = el("div", "side"); side.append(limits, counters); split.append(form, side);
-  root.append(header, linkRow, committee, market, split, discussion, feed);
+  const notice = (): HTMLElement => { const node = el("p", "notice stale"); node.hidden = true; node.setAttribute("role", "status"); return node; };
+  const stale = { committee: notice(), room: notice(), pitch: notice() };
+  root.append(header, linkRow, stale.committee, committee, market, stale.room, split, stale.pitch, discussion, feed);
   mount.replaceChildren(root);
-  return { root, committee, market, limits, counters, account, gate, status, pow, form, amount, target, thesis, count, send, getAccount, discussion, feed, links: linkRow };
+  return { root, committee, market, limits, counters, account, gate, status, pow, form, amount, target, thesis, count, send, getAccount, discussion, feed, links: linkRow, stale };
 }
 
 export function renderLinks(shell: Shell, view: CommitteeView): void {
@@ -85,10 +88,16 @@ export function renderMarket(shell: Shell, view: CommitteeView): void {
   if (view.peg === null) peg.append(el("p", "muted", "Reading Uniswap…"));
   else {
     const number = (value: number | null, digits: number): string => value === null ? "n/a" : value.toFixed(digits);
-    peg.append(fact("Spot", number(view.peg.spot, 4)), fact("30 min TWAP", number(view.peg.twap, 4)), fact("Deviation", `${number(view.peg.deviationBps, 1)} bps (limit ${view.peg.limitBps})`, view.peg.ok ? "yes" : "no"), fact("Guard", view.peg.ok ? "peg holds" : "peg guard blocks yes votes", view.peg.ok ? "yes" : "no"));
+    const stale = view.peg.stale; const tone = (ok: boolean): string | undefined => stale ? "warn" : ok ? "yes" : "no";
+    peg.append(fact("Spot", number(view.peg.spot, 4)), fact("30 min TWAP", number(view.peg.twap, 4)), fact("Deviation", `${number(view.peg.deviationBps, 1)} bps (limit ${view.peg.limitBps})`, tone(view.peg.ok)), fact("Guard", stale ? "peg data stale" : view.peg.ok ? "peg holds" : "peg guard blocks yes votes", tone(view.peg.ok)));
   }
-  if (view.stress !== null) peg.append(fact("ETH/USD 30 min", `${view.stress.ethUsd30mPct.toFixed(2)}%`), fact("BTC/ETH 30 min", `${view.stress.btcEth30mPct.toFixed(2)}%`));
+  if (view.stress !== null) peg.append(fact(`ETH/USD 30 min${view.stress.stale ? " (stale)" : ""}`, `${view.stress.ethUsd30mPct.toFixed(2)}%`, view.stress.stale ? "warn" : undefined), fact(`BTC/ETH 30 min${view.stress.stale ? " (stale)" : ""}`, `${view.stress.btcEth30mPct.toFixed(2)}%`, view.stress.stale ? "warn" : undefined));
   shell.market.replaceChildren(treasury, peg);
+}
+
+/** A notice next to the panels a poll feeds: shown while that poll fails or its data is old, so old numbers never pass as live. */
+export function renderStale(notice: HTMLElement, label: string, stale: boolean): void {
+  notice.hidden = !stale; notice.textContent = stale ? `${label}: data stale - retrying` : "";
 }
 
 export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null): void {

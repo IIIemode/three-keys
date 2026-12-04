@@ -1,21 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { validPow } from "@three-keys/domain";
-import { Onboarding, type VisitorInput } from "./onboarding.js";
+import { GLOBAL_CREATIONS_KEY, Onboarding, type VisitorInput } from "./onboarding.js";
 import { ServiceError } from "./errors.js";
 import type { ChallengePort } from "./ports.js";
 import { publicKeys, solvePow } from "./webTestKit.js";
 
 const BITS = 4; const NOW = 1_000_000_000_000;
 
-function harness(options: { perIp?: number; perHour?: number; perDay?: number; mirror?: { hour: number; day: number }; ipFile?: () => Promise<Record<string, number[]>>; hold?: boolean } = {}) {
+function harness(options: { perIp?: number; perHour?: number; perDay?: number; mirror?: { hour: number; day: number }; ipFile?: () => Promise<Record<string, number[]>>; hold?: boolean; failSaveOnce?: boolean; lookupFails?: boolean; mirrorLag?: boolean; countsFail?: boolean } = {}) {
   const created: string[] = []; const gates: Array<() => void> = []; let running = 0; let maxRunning = 0;
-  const visitors = new Map<string, string>(); let ips: Record<string, number[]> = {}; const usedChallenges = new Set<string>(); let authentic = true;
+  const visitors = new Map<string, string>(); const onMirror = new Map<string, string>(); let failSave = options.failSaveOnce === true; let ips: Record<string, number[]> = {}; const usedChallenges = new Set<string>(); let authentic = true;
   const challenges: ChallengePort = { authentic: () => authentic, used: (id) => usedChallenges.has(id), markUsed: (id) => { usedChallenges.add(id); } };
   const onboarding = new Onboarding({
-    sponsor: { createVisitor: async (key) => { running += 1; maxRunning = Math.max(maxRunning, running); if (options.hold) await new Promise<void>((resolve) => gates.push(resolve)); created.push(key); running -= 1; return `0.0.${5000 + created.length}`; } },
-    visitors: { accountFor: async (key) => visitors.get(key) ?? null, save: async (key, id) => { visitors.set(key, id); }, hasAccount: async (id) => [...visitors.values()].includes(id) },
+    sponsor: { createVisitor: async (key) => { running += 1; maxRunning = Math.max(maxRunning, running); if (options.hold) await new Promise<void>((resolve) => gates.push(resolve)); created.push(key); running -= 1; const id = `0.0.${5000 + created.length}`; onMirror.set(key, id); return id; } },
+    lookup: { sponsoredAccountFor: async (key) => { if (options.lookupFails) throw new Error("mirror down"); return options.mirrorLag ? null : onMirror.get(key) ?? null; } },
+    visitors: { accountFor: async (key) => visitors.get(key) ?? null, save: async (key, id) => { if (failSave) { failSave = false; throw new ServiceError("web state unavailable", 503); } visitors.set(key, id); }, hasAccount: async (id) => [...visitors.values()].includes(id) },
     ips: { read: options.ipFile ?? (async () => structuredClone(ips)), save: async (value) => { ips = structuredClone(value); } },
-    counts: { read: async () => ({ ...(options.mirror ?? { hour: 0, day: 0 }), total: 0 }) },
+    counts: { read: async () => { if (options.countsFail) throw new ServiceError("account limits not loaded yet", 503); return { ...(options.mirror ?? { hour: 0, day: 0 }), total: 0 }; } },
     challenges, clock: { nowMs: () => NOW }, accountsPerHour: options.perHour ?? 6, accountsPerDay: options.perDay ?? 30, accountsPerIpPerDay: options.perIp ?? 3, powBits: BITS, exemptProxies: [],
   });
   let counter = 0;
@@ -74,7 +75,7 @@ describe("Onboarding order of checks", () => {
   it("6c. applies no per-IP quota to a private proxy address, only the global limits", async () => {
     const h = harness({ perIp: 1 });
     await h.onboarding.create(h.input({ ip: "172.20.0.1" })); await h.onboarding.create(h.input({ ip: "172.20.0.1" }));
-    expect(h.created).toHaveLength(2); expect(h.ips()).toEqual({});
+    expect(h.created).toHaveLength(2); expect(Object.keys(h.ips())).toEqual([GLOBAL_CREATIONS_KEY]);
   });
   it("6d. answers 503 and creates nothing when the IP counter file is unreadable", async () => {
     const h = harness({ ipFile: async () => { throw new ServiceError("web state unavailable", 503); } });
@@ -85,6 +86,11 @@ describe("Onboarding order of checks", () => {
     await h.onboarding.create(h.input({ ip: "198.51.100.1" })); await h.onboarding.create(h.input({ ip: "198.51.100.2" }));
     expect(await rejection(h.onboarding.create(h.input({ ip: "198.51.100.3" })))).toMatchObject({ status: 429, message: "account limit" });
   });
+  it("7a2. counts creations by clients without an IP key against the global limits even when the mirror reads zero", async () => {
+    const h = harness({ perHour: 2, perDay: 30, mirror: { hour: 0, day: 0 } });
+    await h.onboarding.create(h.input({ ip: "172.20.0.1" })); await h.onboarding.create(h.input({ ip: null }));
+    expect(await rejection(h.onboarding.create(h.input({ ip: "172.20.0.1" })))).toMatchObject({ status: 429, message: "account limit" }); expect(h.created).toHaveLength(2);
+  });
   it("7b. trusts the mirror count when it is ahead of the local file", async () => {
     const h = harness({ perHour: 6, mirror: { hour: 6, day: 6 } });
     expect(await rejection(h.onboarding.create(h.input()))).toMatchObject({ status: 429, message: "account limit" }); expect(h.created).toEqual([]);
@@ -92,6 +98,10 @@ describe("Onboarding order of checks", () => {
   it("7c. enforces the daily account limit from the mirror", async () => {
     const h = harness({ perDay: 30, mirror: { hour: 0, day: 30 } });
     expect(await rejection(h.onboarding.create(h.input()))).toMatchObject({ status: 429, message: "account limit" });
+  });
+  it("7c2. answers 503 and creates nothing when the account limits cannot be read", async () => {
+    const h = harness({ countsFail: true });
+    expect(await rejection(h.onboarding.create(h.input()))).toMatchObject({ status: 503, message: "account limits not loaded yet" }); expect(h.created).toEqual([]);
   });
   it("7d. counts creations still in flight against the global limit", async () => {
     const h = harness({ perHour: 2, hold: true });
@@ -117,7 +127,25 @@ describe("Onboarding order of checks", () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(h.visitors.size).toBe(0); expect(h.ips()).toEqual({});
     h.gates.shift()!(); await pending;
-    expect(h.visitors.get(publicKeys[7]!)).toMatch(/^0\.0\.\d+$/); expect(Object.keys(h.ips())).toEqual(["203.0.113.9"]);
+    expect(h.visitors.get(publicKeys[7]!)).toMatch(/^0\.0\.\d+$/); expect(Object.keys(h.ips()).sort()).toEqual([GLOBAL_CREATIONS_KEY, "203.0.113.9"]);
+  });
+  it("9a. returns the account an earlier attempt created when its record was lost, and creates no second one", async () => {
+    const h = harness({ failSaveOnce: true }); const key = publicKeys[9]!;
+    expect(await rejection(h.onboarding.create(h.input({ publicKey: key })))).toMatchObject({ status: 503 });
+    expect(h.created).toEqual([key]);
+    expect(await h.onboarding.create(h.input({ publicKey: key }))).toEqual({ accountId: "0.0.5001" });
+    expect(h.created).toEqual([key]); expect(h.visitors.get(key)).toBe("0.0.5001");
+  });
+  it("9b. answers 503 and creates nothing when the mirror lookup for an existing account fails", async () => {
+    const h = harness({ lookupFails: true });
+    expect(await rejection(h.onboarding.create(h.input({ publicKey: publicKeys[10]! })))).toMatchObject({ status: 503, message: "account lookup unavailable" }); expect(h.created).toEqual([]);
+  });
+  it("9c. creates one account when two requests for the same key wait in the queue", async () => {
+    const h = harness({ hold: true, mirrorLag: true }); const key = publicKeys[11]!;
+    const first = h.onboarding.create(h.input({ publicKey: key })); const second = h.onboarding.create(h.input({ publicKey: key }));
+    await new Promise((resolve) => setTimeout(resolve, 5)); h.gates.shift()!();
+    const results = await Promise.all([first, second]);
+    expect(results[1]).toEqual(results[0]); expect(h.created).toEqual([key]);
   });
   it("leaves no record when the sponsor fails", async () => {
     const h = harness(); const failing = new Onboarding({ ...(h.onboarding as unknown as { deps: ConstructorParameters<typeof Onboarding>[0] }).deps, sponsor: { createVisitor: async () => { throw new ServiceError("account creation failed", 503); } } });

@@ -2,13 +2,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoomPitch } from "@three-keys/application";
 import type { CommitteeView, MemberView } from "../views.js";
-import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, tickCountdowns, type Shell } from "./render.js";
+import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderStale, tickCountdowns, type Shell } from "./render.js";
 
 const evil = "<img src=x onerror=alert(1)>";
 const member = (label: string, over: Partial<MemberView> = {}): MemberView => ({ name: `${label}.threekeys.eth`, label, vendor: "lab", model: "m", hederaAccount: "0.0.100", hederaPubkey: "02ab", agentContext: "persona", ...over });
 const members = [member("claude"), member("gpt"), member("gemini")];
 const limits = { schedulesLastHour: 1, maxSchedulesPerHour: 8, schedulesToday: 2, maxSchedulesPerDay: 30, treasurySpentTodayTinybar: "300000000", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
-const committeeView = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: 1 }, peg: { spot: 1.0001, twap: 1, deviationBps: 1, limitBps: 50, ok: true, asOf: 1 }, stress: { ethUsd30mPct: 0.1, btcEth30mPct: 0.2, asOf: 1 }, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" }, members }, ...over });
+const committeeView = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: 1 }, peg: { spot: 1.0001, twap: 1, deviationBps: 1, limitBps: 50, ok: true, asOf: 1, fetchedAtMs: 1, stale: false }, stress: { ethUsd30mPct: 0.1, btcEth30mPct: 0.2, asOf: 1, fetchedAtMs: 1, stale: false }, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" }, members }, ...over });
 const pitch = (over: Partial<RoomPitch> = {}): RoomPitch => ({ pitchId: "pitch-aaaaaaaa", requestSeq: 4, payer: "0.0.777", thesis: "a good reason", amountTinybar: "100000000", target: "USDC", requestedAtSec: 1, proposed: true, state: "deliberating", verdicts: [], signatures: 0, scheduleId: "0.0.900", expirationSec: 2_000_000_300, ...over });
 const verdict = (agent: string, vote: "yes" | "no", reasons: string[], sequence = 1) => ({ v: 1 as const, agent, pitchId: "pitch-aaaaaaaa", scheduleId: "0.0.900", bodyHash: "h", vote, reasons, atMs: 1, sequence });
 const context = (over: Partial<Parameters<typeof renderPitch>[2]> = {}) => ({ committee: committeeView(), nowMs: 2_000_000_000_000, onAgain: () => undefined, ...over });
@@ -72,7 +72,7 @@ describe("panels", () => {
     renderMarket(shell, committeeView()); expect(shell.market.textContent).toContain("1.0001"); expect(shell.market.textContent).toContain("limit 50"); expect(shell.market.textContent).toContain("ETH/USD"); expect(shell.market.textContent).toContain("100.00");
   });
   it("marks a failed peg guard", () => {
-    renderMarket(shell, committeeView({ peg: { spot: 0.98, twap: 0.99, deviationBps: 200, limitBps: 50, ok: false, asOf: 1 } })); expect(shell.market.querySelector(".fact-value.no")).not.toBeNull();
+    renderMarket(shell, committeeView({ peg: { spot: 0.98, twap: 0.99, deviationBps: 200, limitBps: 50, ok: false, asOf: 1, fetchedAtMs: 1, stale: false } })); expect(shell.market.querySelector(".fact-value.no")).not.toBeNull();
   });
   it("shows the proposer limits and the next free slot", () => {
     renderLimits(shell, { ...limits, schedulesLastHour: 8, nextSlotAtMs: 2_000_000_000_000 }); expect(shell.limits.textContent).toContain("8 / 8"); expect(shell.limits.textContent).toContain("about");
@@ -133,5 +133,23 @@ describe("the account bar", () => {
   it("offers account creation, then shows the account with its HashScan link and the honest key note", () => {
     renderAccount(shell, null); expect(shell.account.querySelector("button")!.textContent).toBe("Get a testnet account");
     renderAccount(shell, { accountId: "0.0.1234" }); expect(shell.account.querySelector('a[href="https://hashscan.io/testnet/account/0.0.1234"]')).not.toBeNull(); expect(shell.account.textContent).toContain("testnet key stored in this browser");
+  });
+});
+
+describe("freshness marks", () => {
+  it("shows 'peg data stale' instead of 'peg holds' when the peg reading is stale", () => {
+    const view = committeeView(); renderMarket(shell, view); expect(shell.market.textContent).toContain("peg holds"); expect(shell.market.textContent).not.toContain("peg data stale");
+    renderMarket(shell, committeeView({ peg: { ...view.peg!, stale: true } })); expect(shell.market.textContent).toContain("peg data stale"); expect(shell.market.textContent).not.toContain("peg holds");
+  });
+  it("labels a stale stress reading", () => {
+    const view = committeeView(); renderMarket(shell, committeeView({ stress: { ...view.stress!, stale: true } })); expect(shell.market.textContent).toContain("ETH/USD 30 min (stale)");
+  });
+  it("shows the retry notice only while stale, naming the panel", () => {
+    expect(shell.stale.room.hidden).toBe(true);
+    renderStale(shell.stale.room, "Limits", true); expect(shell.stale.room.hidden).toBe(false); expect(shell.stale.room.textContent).toBe("Limits: data stale - retrying");
+    renderStale(shell.stale.room, "Limits", false); expect(shell.stale.room.hidden).toBe(true); expect(shell.stale.room.textContent).toBe("");
+  });
+  it("shows a rejecting pitch as open, with its own headline and no pitch-again button", () => {
+    renderPitch(shell.discussion, pitch({ state: "rejecting" }), context()); expect(shell.discussion.textContent).toContain("Rejected - waiting for the schedule to be deleted"); expect(shell.discussion.querySelector("button")).toBeNull();
   });
 });

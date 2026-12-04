@@ -88,6 +88,8 @@ export interface ClockPort {
 export interface SponsorLedgerPort { createVisitor(publicKey: string): Promise<string>; }
 export interface VisitorStorePort { accountFor(publicKey: string): Promise<string | null>; save(publicKey: string, accountId: string): Promise<void>; hasAccount(accountId: string): Promise<boolean>; }
 export interface IpLimitStorePort { read(): Promise<Record<string, number[]>>; save(value: Record<string, number[]>): Promise<void>; }
+/** The account the sponsor already created for this public key (as the mirror node sees it), or null. */
+export interface SponsoredAccountLookupPort { sponsoredAccountFor(publicKey: string): Promise<string | null>; }
 export interface AccountCreateCounterPort { createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number>; }
 export type AccountCounts = { hour: number; day: number; total: number };
 export interface AccountCountsPort { read(nowMs: number): Promise<AccountCounts>; }

@@ -51,6 +51,7 @@ describe("request state", () => {
   });
   it("treats settling and deliberating as open", () => {
     expect(isTerminalState("settling")).toBe(false);
+    expect(isTerminalState("rejecting")).toBe(false);
     expect(isTerminalState("executed")).toBe(true);
     expect(isTerminalState("notProposed")).toBe(true);
   });

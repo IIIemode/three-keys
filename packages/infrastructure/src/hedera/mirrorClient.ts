@@ -300,6 +300,22 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     return transactions.some((transaction) => typeof transaction.transaction_id === "string" && transaction.transaction_id.startsWith(`${sponsorAccountId}-`));
   }
 
+  /** Live accounts whose key is exactly this compressed ECDSA key (the mirror node's `account.publickey` filter, at most five). */
+  async accountsByPublicKey(publicKey: string): Promise<string[]> {
+    if (!/^(?:02|03)[0-9a-f]{64}$/i.test(publicKey)) throw new Error("account key query is invalid");
+    const wanted = publicKey.toLowerCase();
+    const { body } = await this.json(`/api/v1/accounts?account.publickey=${wanted}&limit=5`);
+    return array(body.accounts, "accounts")
+      .filter((account) => account.deleted !== true && typeof account.account === "string" && account.key?._type === "ECDSA_SECP256K1" && typeof account.key.key === "string" && account.key.key.toLowerCase() === wanted)
+      .map((account) => account.account as string);
+  }
+
+  /** The account the web sponsor created for this key, if the mirror node already shows one: the answer to "did my earlier attempt succeed". */
+  async sponsoredAccountFor(publicKey: string, sponsorAccountId: string): Promise<string | null> {
+    for (const accountId of await this.accountsByPublicKey(publicKey)) if (await this.payerWasCreatedBy(accountId, sponsorAccountId)) return accountId;
+    return null;
+  }
+
   async transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null> {
     const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;

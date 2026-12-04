@@ -96,9 +96,19 @@ describe("RoomIndexer verdicts", () => {
     await w.indexer.tick(); w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(50) })); await w.indexer.tick();
     expect(w.indexer.pitch("pitch-aaaaaaaa")!.verdicts).toHaveLength(1);
   });
-  it("turns two valid no verdicts into rejected through the domain tally", async () => {
+  it("turns two valid no verdicts into rejecting, not rejected, while the schedule is not deleted", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no"));
-    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejected");
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejecting"); expect(w.indexer.snapshot()).toMatchObject({ rejected: 0, open: { scheduleId: "0.0.900" } });
+  });
+  it("keeps polling a rejecting pitch and settles it as rejected once the schedule is deleted", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
+    w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejected"); expect(w.indexer.snapshot()).toMatchObject({ rejected: 1, open: null });
+  });
+  it("follows a rejecting pitch whose schedule executed anyway into the executed branch", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC}.5` })); w.setInner("SUCCESS"); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "executed", outcome: "SUCCESS" });
   });
   it("keeps deliberating on one yes and one no", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "yes"), verdict(2, "gpt", "no"));

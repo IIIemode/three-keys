@@ -1,17 +1,19 @@
 import { inWindow, ipLimitKey, powIsValid, validCompressedSecp256k1 } from "@three-keys/domain";
 import { ServiceError } from "./errors.js";
-import type { AccountCountsPort, ChallengePort, ClockPort, IpLimitStorePort, SponsorLedgerPort, VisitorStorePort } from "./ports.js";
+import type { AccountCountsPort, ChallengePort, ClockPort, IpLimitStorePort, SponsorLedgerPort, SponsoredAccountLookupPort, VisitorStorePort } from "./ports.js";
 
 export type VisitorInput = { publicKey: string; challengeId: string; salt: string; expiresAt: number; mac: string; nonce: string; ip: string | null };
 
 const HOUR = 3_600_000; const DAY = 86_400_000; const QUEUE = 5;
+/** Reserved key in the creation-time file: every creation, whether or not the client has a per-IP key. No client address can look like it. */
+export const GLOBAL_CREATIONS_KEY = "*";
 
 /** Serializes faucet creation and preserves the eight ordered checks from the public API. */
 export class Onboarding {
   private pending = 0;
   private chain: Promise<void> = Promise.resolve();
   constructor(private readonly deps: {
-    sponsor: SponsorLedgerPort; visitors: VisitorStorePort; ips: IpLimitStorePort; counts: AccountCountsPort; challenges: ChallengePort; clock: ClockPort;
+    sponsor: SponsorLedgerPort; lookup: SponsoredAccountLookupPort; visitors: VisitorStorePort; ips: IpLimitStorePort; counts: AccountCountsPort; challenges: ChallengePort; clock: ClockPort;
     accountsPerHour: number; accountsPerDay: number; accountsPerIpPerDay: number; powBits: number; exemptProxies?: readonly string[];
   }) {}
 
@@ -34,8 +36,8 @@ export class Onboarding {
     const ip = ipLimitKey(input.ip, this.deps.exemptProxies);
     const ipCounts = await this.deps.ips.read();
     if (ip !== null && inWindow(ipCounts[ip] ?? [], DAY, now).length >= this.deps.accountsPerIpPerDay) throw new ServiceError("IP account limit", 429);
-    // 7. Global quotas: the larger of mirror truth and our own file, plus creations already in flight.
-    const allLocal = Object.values(ipCounts).flat();
+    // 7. Global quotas: the larger of mirror truth and our own creation journal, plus creations already in flight.
+    const allLocal = ipCounts[GLOBAL_CREATIONS_KEY] ?? [];
     const mirror = await this.deps.counts.read(now);
     const hour = Math.max(inWindow(allLocal, HOUR, now).length, mirror.hour) + this.pending;
     const day = Math.max(inWindow(allLocal, DAY, now).length, mirror.day) + this.pending;
@@ -47,13 +49,19 @@ export class Onboarding {
     this.chain = new Promise<void>((resolve) => { release = resolve; });
     try {
       await previous;
+      // 9. Idempotency across an unknown outcome: an earlier attempt may have created the account before its receipt or record was lost.
+      const known = await this.deps.visitors.accountFor(input.publicKey);
+      if (known !== null) return { accountId: known };
+      let created: string | null;
+      try { created = await this.deps.lookup.sponsoredAccountFor(input.publicKey); } catch { throw new ServiceError("account lookup unavailable", 503); }
+      if (created !== null) { await this.deps.visitors.save(input.publicKey, created); return { accountId: created }; }
       const accountId = await this.deps.sponsor.createVisitor(input.publicKey);
+      // The journal comes first: it is what protects the sponsor, and it must not depend on a client address or on the key record.
+      const fresh = await this.deps.ips.read();
+      fresh[GLOBAL_CREATIONS_KEY] = [...inWindow(fresh[GLOBAL_CREATIONS_KEY] ?? [], DAY, now), now];
+      if (ip !== null) fresh[ip] = [...inWindow(fresh[ip] ?? [], DAY, now), now];
+      await this.deps.ips.save(fresh);
       await this.deps.visitors.save(input.publicKey, accountId);
-      if (ip !== null) {
-        const fresh = await this.deps.ips.read();
-        fresh[ip] = [...inWindow(fresh[ip] ?? [], DAY, now), now];
-        await this.deps.ips.save(fresh);
-      }
       return { accountId };
     } finally { this.pending -= 1; release(); }
   }

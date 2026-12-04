@@ -89,8 +89,9 @@ export function validPow(salt: string, publicKey: string, nonce: string, bits: n
   return leadingZeroBits(sha256(new TextEncoder().encode(`${salt}:${publicKey}:${nonce}`))) >= bits;
 }
 
-export type PitchRoomState = "waiting" | "deliberating" | "settling" | "executed" | "swapFailed" | "rejected" | "expired" | "notProposed";
+export type PitchRoomState = "waiting" | "deliberating" | "settling" | "executed" | "swapFailed" | "rejecting" | "rejected" | "expired" | "notProposed";
 
+/** `rejecting` (two agents said no) is open: only the mirror node's `schedule.deleted` makes it `rejected`. */
 export function isTerminalState(state: PitchRoomState): boolean {
   return state === "executed" || state === "swapFailed" || state === "rejected" || state === "expired" || state === "notProposed";
 }
