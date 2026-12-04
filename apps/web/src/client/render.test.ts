@@ -9,7 +9,7 @@ import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed,
 const evil = "<img src=x onerror=alert(1)>";
 const member = (label: string, over: Partial<MemberView> = {}): MemberView => ({ name: `${label}.threekeys.eth`, label, vendor: "lab", model: "m", hederaAccount: "0.0.100", hederaPubkey: "02ab", agentContext: "persona", ...over });
 const members = [member("claude"), member("gpt"), member("gemini")];
-const limits = { schedulesLastHour: 1, maxSchedulesPerHour: 8, schedulesToday: 2, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "300000000", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 1, maxSchedulesPerHour: 8, schedulesToday: 2, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "300000000", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
 const committeeView = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: 1 }, peg: { spot: 1.0001, twap: 1, deviationBps: 1, limitBps: 50, ok: true, asOf: 1, fetchedAtMs: 1, stale: false }, stress: { ethUsd30mPct: 0.1, btcEth30mPct: 0.2, asOf: 1, fetchedAtMs: 1, stale: false }, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" }, members }, ...over });
 const pitch = (over: Partial<RoomPitch> = {}): RoomPitch => ({ pitchId: "pitch-aaaaaaaa", requestSeq: 4, payer: "0.0.777", thesis: "a good reason", amountTinybar: "100000000", target: "USDC", requestedAtSec: 1, proposed: true, state: "deliberating", verdicts: [], signatures: 0, scheduleId: "0.0.900", expirationSec: 2_000_000_300, ...over });
 const verdict = (agent: string, vote: "yes" | "no", reasons: string[], sequence = 1) => ({ v: 1 as const, agent, pitchId: "pitch-aaaaaaaa", scheduleId: "0.0.900", bodyHash: "h", vote, reasons, atMs: 1, sequence });
@@ -77,7 +77,7 @@ describe("panels", () => {
     renderMarket(shell, committeeView({ peg: { spot: 0.98, twap: 0.99, deviationBps: 200, limitBps: 50, ok: false, asOf: 1, fetchedAtMs: 1, stale: false } })); expect(shell.market.querySelector(".fact-value.no")).not.toBeNull();
   });
   it("shows the proposer limits and the next free slot", () => {
-    renderLimits(shell, { ...limits, schedulesLastHour: 8, nextSlotAtMs: 2_000_000_000_000 }); expect(shell.limits.textContent).toContain("8 / 8"); expect(shell.limits.textContent).toContain("about");
+    renderLimits(shell, { ...limits, schedulesLastHour: 8, nextSlotAtMs: 2_000_000_000_000 }); expect(shell.limits.textContent).toContain("8 / 8"); expect(shell.limits.textContent).toContain("not before"); expect(shell.limits.textContent).toContain("dropped after 5 min");
     renderLimits(shell, limits); expect(shell.limits.textContent).toContain("open now");
   });
   it("shows the five counters", () => {

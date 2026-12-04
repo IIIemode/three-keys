@@ -42,6 +42,18 @@ export function lastVerdictText(raw: string): string {
 
 export function clock(timeMs: number): string { return new Date(timeMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 
+/**
+ * The next slot as the panel can honestly state it: "open now" only when nothing blocks; otherwise a lower bound, never a
+ * promise, and what the proposer does with a pitch sent before it - the hourly limit and the spending cap keep it queued until it
+ * goes stale (the proposer's `maxRequestAgeSec`), the daily schedule count skips it at once.
+ */
+export function nextSlotText(limits: RoomSnapshot["limits"]): string {
+  if (limits.nextSlotAtMs === null) return "open now";
+  const age = limits.maxRequestAgeSec % 60 === 0 ? `${limits.maxRequestAgeSec / 60} min` : `${limits.maxRequestAgeSec} s`;
+  const skipsAtOnce = limits.schedulesLastHour < limits.maxSchedulesPerHour && limits.schedulesToday >= limits.maxSchedulesPerDay;
+  return `not before ${clock(limits.nextSlotAtMs)} - a pitch sent earlier ${skipsAtOnce ? "is skipped at once" : `waits in the queue and is dropped after ${age} if the limit still holds`}`;
+}
+
 /** Why the form cannot send right now, or null. The server is stricter; this only avoids a request that will go stale in the proposer's queue. */
 export function roomGate(committee: CommitteeView | null, room: RoomSnapshot | null, nowMs: number): string | null {
   if (committee === null) return "Connecting to the room…";
@@ -55,7 +67,7 @@ export function roomGate(committee: CommitteeView | null, room: RoomSnapshot | n
   if (limits.nextSlotAtMs !== null && limits.nextSlotAtMs > nowMs) {
     const why = limits.schedulesLastHour >= limits.maxSchedulesPerHour ? `hourly limit reached (${limits.schedulesLastHour}/${limits.maxSchedulesPerHour})`
       : limits.schedulesToday >= limits.maxSchedulesPerDay ? `daily limit reached (${limits.schedulesToday}/${limits.maxSchedulesPerDay})` : "the treasury's daily spending cap is used up";
-    return `The room is paused: ${why}. Next slot about ${clock(limits.nextSlotAtMs)}.`;
+    return `The room is paused: ${why}. Next slot: ${nextSlotText(limits)}.`;
   }
   return null;
 }

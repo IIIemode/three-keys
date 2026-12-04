@@ -38,7 +38,7 @@ describe("web config", () => {
 describe("proposer facts", () => {
   it("reads the room limits, peg limit and token ids from the proposer's committed config", async () => {
     const facts = await loadProposerFacts("deploy/proposer.json", root);
-    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3 });
+    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3, maxRequestAgeSec: 300 });
     expect(facts.maxPegDeviationBps).toBe(50); expect(facts.tokens).toEqual([{ symbol: "USDC", tokenId: "0.0.5449" }, { symbol: "SAUCE", tokenId: "0.0.1183558" }]);
   });
   it("refuses a proposer config whose per-account daily pitch limit is not a positive integer", async () => {

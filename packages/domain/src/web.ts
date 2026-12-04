@@ -111,8 +111,10 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
  * `executedAtSec`: a swap whose success debit may still be on its way; it stays counted until the debit list reaches this second.
  */
 export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; expirationSec?: number; executedAtSec?: number };
-export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint; maxPitchTinybar: bigint };
-export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
+/** `maxRequestAgeSec` is the proposer's: a request it has not opened within that many seconds is dropped as stale. */
+export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint; maxPitchTinybar: bigint; maxRequestAgeSec: number };
+/** `nextSlotAtMs` is a lower bound (null: nothing blocks now), never a promise: a request sent before it waits in the proposer's queue and is dropped after `maxRequestAgeSec` if the limit still holds. */
+export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null; maxRequestAgeSec: number };
 
 const HOUR = 3_600_000; const DAY = 86_400_000;
 
@@ -159,7 +161,7 @@ export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number
     // Still over the cap with every release gone: held value with no known end keeps it, and frees no earlier than now + 24 h.
     frees.push(at !== null && left + config.minPitchTinybar <= config.dailyCapTinybar ? at : nowMs + DAY);
   }
-  return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, maxProposalsPerPayerPerDay: config.maxProposalsPerPayerPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees) };
+  return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, maxProposalsPerPayerPerDay: config.maxProposalsPerPayerPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees), maxRequestAgeSec: config.maxRequestAgeSec };
 }
 
 export type SkipReason = "payer budget" | "schedule budget" | "below minimum" | "per-pitch cap" | "other";

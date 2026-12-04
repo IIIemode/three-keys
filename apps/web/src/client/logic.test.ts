@@ -3,10 +3,10 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
+import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
-const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
 const room = (over: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ asOf: NOW, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits, ...over });
 const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, ...over });
 
@@ -32,6 +32,17 @@ describe("roomGate", () => {
     expect(roomGate(committee(), room({ limits: { ...limits, treasurySpentTodayTinybar: "1950000000", nextSlotAtMs: NOW + 600_000 } }), NOW)).toContain("spending cap");
   });
   it("does not block once the next slot is in the past", () => { expect(roomGate(committee(), room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }), NOW)).toBeNull(); });
+});
+
+describe("nextSlotText", () => {
+  it("says open now only when no limit names a slot", () => { expect(nextSlotText(limits)).toBe("open now"); });
+  it("states a known slot as a lower bound and the queue wait from the proposer's request age, never as a promise", () => {
+    const text = nextSlotText({ ...limits, schedulesLastHour: 8, nextSlotAtMs: NOW + 600_000, maxRequestAgeSec: 600 });
+    expect(text).toMatch(/^not before .+ - a pitch sent earlier waits in the queue and is dropped after 10 min if the limit still holds$/);
+  });
+  it("says a pitch sent before the slot is skipped at once when only the daily schedule count blocks", () => {
+    expect(nextSlotText({ ...limits, schedulesToday: 30, nextSlotAtMs: NOW + 600_000 })).toMatch(/^not before .+ - a pitch sent earlier is skipped at once$/);
+  });
 });
 
 describe("text helpers", () => {

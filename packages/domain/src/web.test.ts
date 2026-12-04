@@ -58,7 +58,7 @@ describe("request state", () => {
 });
 
 describe("room limits", () => {
-  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n, maxRequestAgeSec: 300 };
   const now = 10 * 86_400_000;
   it("reports no wait while every limit has room", () => {
     const limits = roomLimits([{ atMs: now - 1000, amountTinybar: 100n, committed: true }], now, config, []);
@@ -124,7 +124,7 @@ describe("room limits", () => {
 });
 
 describe("likely skip reason", () => {
-  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 6, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 6, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n, maxRequestAgeSec: 300 };
   const AT = 10 * 86_400_000; const HOUR = 3_600_000; const DAY = 86_400_000;
   const request = { seq: 50, payer: "0.0.7", amountTinybar: 100n, atMs: AT };
   const made = (requestSeq: number, createdAtMs: number, payer = "0.0.7") => ({ requestSeq, payer, createdAtMs });

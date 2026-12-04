@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { AccountLimits, CommitteeView, MemberView, StatsView } from "../views.js";
-import { chipLabel, clock, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, sponsorLimitsText, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
+import { chipLabel, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, nextSlotText, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, sponsorLimitsText, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
 
 /** Every string from a topic, ENS or the API reaches the page through textContent or a text node, never as markup. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -133,7 +133,7 @@ export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null
   if (limits === null) { shell.limits.append(el("p", "muted", "Loading limits…")); return; }
   const spent = BigInt(limits.treasurySpentTodayTinybar); const cap = BigInt(limits.dailyCapTinybar);
   shell.limits.append(fact("Schedules this hour", `${limits.schedulesLastHour} / ${limits.maxSchedulesPerHour}`), fact("Schedules today", `${limits.schedulesToday} / ${limits.maxSchedulesPerDay}`), fact("Treasury cap used, last 24 h", `${formatHbar(spent.toString())} / ${formatHbar(cap.toString())} HBAR`));
-  shell.limits.append(fact("Next slot", limits.nextSlotAtMs === null ? "open now" : `about ${clock(limits.nextSlotAtMs)}`, limits.nextSlotAtMs === null ? "yes" : "no"));
+  shell.limits.append(fact("Next slot", nextSlotText(limits), limits.nextSlotAtMs === null ? "yes" : "no"));
 }
 
 export function renderCounters(shell: Shell, stats: StatsView | null): void {

@@ -6,7 +6,7 @@ import { committeeMembers, fakeMirror, fakeSignature, fakeVerifier, topicMessage
 
 const NOW = 2_000_000_000_000; const SEC = NOW / 1000;
 const topics = { requests: "r", proposals: "p", verdicts: "v" };
-const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxPitchTinybar: 200_000_000n };
+const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxPitchTinybar: 200_000_000n, maxRequestAgeSec: 300 };
 /** First millisecond past the default schedule's hold (expiry SEC + 300, held through second SEC + 360). */
 const HOLD_OVER = (SEC + 361) * 1000;
 const ts = (agoSec: number) => `${SEC - agoSec}.000000001`;
