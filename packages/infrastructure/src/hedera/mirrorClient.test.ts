@@ -124,6 +124,12 @@ describe("MirrorClient", () => {
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).transactionById(sdkTransactionId)).resolves.toEqual({ result: "SUCCESS", scheduleId: "0.0.11", consensusTimestamp: "100.2" });
     expect(sdkTransactionId).toContain("@"); expect(seen).toContain("/0.0.8-"); expect(seen).not.toContain("@");
   });
+  it("reads the executed scheduled call result by the schedule execution timestamp", async () => {
+    const recorded = JSON.parse(readFileSync(new URL("./__fixtures__/executed-scheduled-transaction.json", import.meta.url), "utf8")); let seen = "";
+    const client = new MirrorClient("https://mirror.example", (async (input: string | URL | Request) => { seen = String(input); return response(recorded); }) as typeof fetch);
+    await expect(client.scheduledInnerResultAt("1796320178.114330947")).resolves.toBe("SUCCESS");
+    expect(seen).toContain("timestamp=1796320178.114330947");
+  });
   it("accepts only accounts whose creating transaction id starts with the sponsor account", async () => {
     const request = async (input: string | URL | Request) => String(input).includes("/accounts/")
       ? response({ created_timestamp: "1796319785.877091084" })

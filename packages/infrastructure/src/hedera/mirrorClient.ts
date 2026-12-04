@@ -281,6 +281,17 @@ export class MirrorClient implements MirrorPort {
     return transaction.result;
   }
 
+  /** The schedule's executed timestamp identifies its scheduled inner transaction. */
+  async scheduledInnerResultAt(consensusTimestamp: string): Promise<string | null> {
+    if (!/^\d+\.\d{1,9}$/.test(consensusTimestamp)) throw new Error("mirror execution timestamp is invalid");
+    const { body } = await this.json(`/api/v1/transactions?timestamp=${encodeURIComponent(consensusTimestamp)}`);
+    const transactions = array(body.transactions, "transactions");
+    const transaction = transactions.find((item) => item.consensus_timestamp === consensusTimestamp && item.scheduled === true);
+    if (transaction === undefined) return null;
+    if (transaction.name !== "CONTRACTCALL" || typeof transaction.result !== "string") throw new Error("mirror scheduled transaction is invalid");
+    return transaction.result;
+  }
+
   async latestTransactionTimestamp(): Promise<bigint> {
     const { body } = await this.json("/api/v1/transactions?limit=1&order=desc");
     const transactions = array(body.transactions, "transactions");
