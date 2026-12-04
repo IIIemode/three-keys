@@ -1,18 +1,95 @@
-import { AccountId, Client, PrivateKey, Timestamp, TopicId, TopicMessageSubmitTransaction, TransactionId } from "@hiero-ledger/sdk";
-import { sha256 } from "@noble/hashes/sha2.js";
+import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import { buildPitch } from "@three-keys/domain";
-import { buildShell, renderCommittee, renderPitch, renderRoom } from "./render.js";
+import { isFinal, roomGate } from "./client/logic.js";
+import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, tickCountdowns } from "./client/render.js";
+import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
+import type { CommitteeView, StatsView } from "./views.js";
 
-type Visitor = { accountId: string; privateKeyHex: string }; const keyName = "three-keys-visitor-v1"; const shell = buildShell();
-const json = async <T>(url: string, init?: RequestInit): Promise<T> => { const response = await fetch(url, init); const body = await response.json() as T & { error?: string }; if (!response.ok) throw new Error(body.error ?? `request ${response.status}`); return body; };
-function visitor(): Visitor | null { try { const raw = localStorage.getItem(keyName); return raw === null ? null : JSON.parse(raw) as Visitor; } catch { return null; } }
-async function solve(salt: string, publicKey: string, bits: number): Promise<string> { for (let nonce = 0; ; nonce += 1) { const digest = sha256(new TextEncoder().encode(`${salt}:${publicKey}:${nonce}`)); let zeros = 0; for (const byte of digest) { zeros += byte === 0 ? 8 : Math.clz32(byte) - 24; if (byte !== 0) break; } if (zeros >= bits) return String(nonce); if (nonce > 0 && nonce % 20_000 === 0) { shell.status.textContent = `Solving proof of work: ${nonce.toLocaleString()} attempts`; await new Promise<void>((resolve) => setTimeout(resolve)); } } }
-async function makeVisitor(): Promise<Visitor> { const challenge = await json<{ id: string; salt: string; bits: number; expiresAt: number; mac: string }>("/api/challenge", { method: "POST" }); const privateKey = PrivateKey.generateECDSA(); const publicKey = privateKey.publicKey.toStringRaw(); const nonce = await solve(challenge.salt, publicKey, challenge.bits); const created = await json<{ accountId: string }>("/api/visitor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ publicKey, challengeId: challenge.id, salt: challenge.salt, expiresAt: challenge.expiresAt, mac: challenge.mac, nonce }) }); const value = { accountId: created.accountId, privateKeyHex: privateKey.toStringRaw() }; localStorage.setItem(keyName, JSON.stringify(value)); return value; }
-let committee: any; let room: any;
-async function refreshCommittee(): Promise<void> { committee = await json<any>("/api/committee"); renderCommittee(shell.committee, committee); }
-async function refreshRoom(): Promise<void> { const [nextRoom, stats] = await Promise.all([json<any>("/api/room"), json<any>("/api/stats")]); room = nextRoom; renderRoom(shell, room, stats); const limits = room.limits; const blocked = !committee?.ready || !!(limits && (limits.schedulesLastHour >= limits.maxSchedulesPerHour || limits.schedulesToday >= limits.maxSchedulesPerDay)); shell.send.disabled = blocked; if (blocked && limits?.nextSlotAtMs) shell.status.textContent = `Room limit reached. Next slot ${new Date(limits.nextSlotAtMs).toLocaleTimeString()}.`; }
-async function refreshPitch(): Promise<void> { const id = new URL(location.href).searchParams.get("pitch"); if (!id) return renderPitch(shell.discussion, null); try { renderPitch(shell.discussion, await json<any>(`/api/pitch/${encodeURIComponent(id)}`)); } catch { renderPitch(shell.discussion, null); } }
-shell.thesis.oninput = () => { shell.count.textContent = `${Array.from(shell.thesis.value).length}/500`; };
-shell.account.onclick = async () => { shell.account.disabled = true; try { const value = await makeVisitor(); shell.status.textContent = `Testnet key stored in this browser: ${value.accountId}`; } catch (cause) { shell.status.textContent = cause instanceof Error ? cause.message : "Could not create account"; shell.status.className = "error"; } finally { shell.account.disabled = false; } };
-shell.form.onsubmit = async (event) => { event.preventDefault(); const value = visitor(); if (!value) { shell.status.textContent = "Get a testnet account first."; return; } if (shell.send.disabled) return; try { const server = await json<{ serverTimeMs: number }>("/api/time"); const pitch = buildPitch(shell.target.value as "USDC" | "SAUCE", shell.amount.value, shell.thesis.value, `pitch-${crypto.randomUUID().replace(/-/g, "")}`); const tx = await new TopicMessageSubmitTransaction().setTopicId(TopicId.fromString(committee.committee.topics.requests)).setMessage(JSON.stringify(pitch)).setTransactionId(TransactionId.withValidStart(AccountId.fromString(value.accountId), Timestamp.fromDate(new Date(server.serverTimeMs - 10_000)))).setNodeAccountIds([AccountId.fromString("0.0.3"), AccountId.fromString("0.0.4"), AccountId.fromString("0.0.5")]).freezeWith(Client.forTestnet()); await tx.sign(PrivateKey.fromStringECDSA(value.privateKeyHex)); const bytes = tx.toBytes(); let binary = ""; for (const byte of bytes) binary += String.fromCharCode(byte); const result = await json<{ sequence: number }>("/api/relay", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ txBytes: btoa(binary) }) }); history.replaceState(null, "", `?pitch=${encodeURIComponent(pitch.pitchId)}`); shell.status.textContent = `Submitted as sequence ${result.sequence}. Waiting for the committee.`; await refreshPitch(); } catch (cause) { shell.status.textContent = cause instanceof Error ? cause.message : "Submission failed"; shell.status.className = "error"; } };
-void refreshCommittee().catch(() => undefined); void refreshRoom().catch(() => undefined); void refreshPitch(); setInterval(() => void refreshCommittee().catch(() => undefined), 30_000); setInterval(() => void refreshRoom().catch(() => undefined), 5_000); setInterval(() => void refreshPitch(), 2_000);
+const shell = buildShell(document.querySelector<HTMLElement>("#app")!);
+const state: { committee: CommitteeView | null; room: RoomSnapshot | null; stats: StatsView | null; visitor: Visitor | null; pitchId: string | null; pitch: RoomPitch | null; submitting: boolean; offsetMs: number; submitted: { pitchId: string; sequence: number; at: number } | null } = {
+  committee: null, room: null, stats: null, visitor: loadVisitor(), pitchId: new URL(location.href).searchParams.get("pitch"), pitch: null, submitting: false, offsetMs: 0, submitted: null,
+};
+const nowMs = (): number => Date.now() + state.offsetMs;
+
+/** Panels redraw only when their data changed; the form is never rebuilt. */
+const drawn = new Map<string, string>();
+function draw(key: string, data: unknown, paint: () => void): void { const next = JSON.stringify(data); if (drawn.get(key) === next) return; drawn.set(key, next); paint(); }
+
+function say(text: string, tone: "muted" | "error" | "ok" = "muted"): void { shell.status.textContent = text; shell.status.className = `status ${tone}`; }
+
+function syncForm(): void {
+  const gate = roomGate(state.committee, state.room, nowMs());
+  shell.gate.hidden = gate === null; shell.gate.textContent = gate ?? "";
+  shell.send.disabled = state.submitting || state.visitor === null || gate !== null;
+  shell.send.textContent = state.submitting ? "Sending…" : "Submit signed pitch";
+  if (state.visitor === null && gate === null && !state.submitting && shell.status.textContent === "") say("Get a testnet account first, then submit.");
+}
+
+function paintPitch(): void {
+  const waiting = state.pitchId !== null && state.pitch === null;
+  const note = !waiting ? undefined : state.submitted?.pitchId === state.pitchId && Date.now() - state.submitted.at < 90_000 ? `Submitted as HCS sequence ${state.submitted.sequence}. Waiting for the mirror node to show it…` : "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
+  draw("pitch", { pitch: state.pitch, note, committee: state.committee?.asOf, id: state.pitchId }, () => renderPitch(shell.discussion, state.pitchId === null ? null : state.pitch, { committee: state.committee, nowMs: nowMs(), onAgain: pitchAgain }, note));
+}
+
+function openPitch(pitchId: string | null): void {
+  state.pitchId = pitchId; state.pitch = null; drawn.delete("pitch");
+  history.replaceState(null, "", pitchId === null ? location.pathname : `?pitch=${encodeURIComponent(pitchId)}`);
+  paintPitch(); if (pitchId !== null) { void refreshPitch(); shell.discussion.scrollIntoView({ block: "start", behavior: "smooth" }); }
+  drawn.delete("feed"); if (state.room !== null) paintFeed();
+}
+function pitchAgain(): void { openPitch(null); say("Ready for another pitch."); shell.thesis.focus(); }
+
+function paintFeed(): void { draw("feed", { pitches: state.room?.pitches, selected: state.pitchId }, () => renderFeed(shell.feed, state.room?.pitches ?? [], state.pitchId, (id) => openPitch(id))); }
+
+async function refreshCommittee(): Promise<void> {
+  const [committee, time] = await Promise.all([api<CommitteeView>("/api/committee"), api<{ serverTimeMs: number }>("/api/time")]);
+  state.committee = committee; state.offsetMs = time.serverTimeMs - Date.now();
+  draw("committee", { ...committee, limits: null }, () => { renderCommittee(shell, committee); renderMarket(shell, committee); });
+  const min = Number(committee.pitchRange.minTinybar) / 1e8; const max = Number(committee.pitchRange.maxTinybar) / 1e8; shell.amount.min = String(min); shell.amount.max = String(max);
+  syncForm(); paintPitch();
+}
+async function refreshRoom(): Promise<void> {
+  const [room, stats] = await Promise.all([api<RoomSnapshot>("/api/room"), api<StatsView>("/api/stats")]);
+  state.room = room; state.stats = stats;
+  draw("limits", room.limits, () => renderLimits(shell, room.limits)); draw("counters", stats, () => renderCounters(shell, stats)); paintFeed(); syncForm();
+}
+async function refreshPitch(): Promise<void> {
+  const id = state.pitchId; if (id === null || (state.pitch !== null && isFinal(state.pitch.state))) return;
+  try { const pitch = await api<RoomPitch>(`/api/pitch/${encodeURIComponent(id)}`); if (state.pitchId === id) state.pitch = pitch; }
+  catch (cause) { if (state.pitchId === id && cause instanceof Error && cause.message === "pitch not found") state.pitch = null; }
+  paintPitch();
+}
+
+shell.thesis.addEventListener("input", () => { shell.count.textContent = `${Array.from(shell.thesis.value).length}/500`; });
+shell.getAccount.addEventListener("click", async () => {
+  shell.getAccount.disabled = true; shell.pow.hidden = false; shell.pow.value = 0; say("Creating a key in this browser and solving a small proof of work…");
+  try {
+    state.visitor = await createAccount((attempts, expected) => { shell.pow.value = Math.min(0.95, attempts / expected); say(`Solving proof of work: ${attempts.toLocaleString()} attempts (about ${expected.toLocaleString()} expected)`); });
+    renderAccount(shell, state.visitor); say("Account ready. Write your pitch.", "ok");
+  } catch (cause) { say(cause instanceof Error ? cause.message : "Could not create an account", "error"); }
+  finally { shell.getAccount.disabled = false; shell.pow.hidden = true; syncForm(); }
+});
+shell.form.addEventListener("submit", async (event) => {
+  event.preventDefault(); const visitor = state.visitor; const topic = state.committee?.committee?.topics.requests;
+  if (visitor === null || topic === undefined || state.submitting || roomGate(state.committee, state.room, nowMs()) !== null) return;
+  state.submitting = true; syncForm(); say("Signing in your browser and relaying…");
+  try {
+    const pitch = buildPitch(shell.target.value as "USDC" | "SAUCE", shell.amount.value, shell.thesis.value, `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
+    const range = state.committee!.pitchRange; const amount = BigInt(pitch.action.amountTinybar);
+    if (amount < BigInt(range.minTinybar) || amount > BigInt(range.maxTinybar)) throw new Error(`Amount must be between ${Number(range.minTinybar) / 1e8} and ${Number(range.maxTinybar) / 1e8} HBAR.`);
+    const result = await signAndRelay(visitor, topic, JSON.stringify(pitch));
+    state.submitted = { pitchId: pitch.pitchId, sequence: result.sequence, at: Date.now() }; shell.thesis.value = ""; shell.count.textContent = "0/500";
+    say(`Submitted as HCS sequence ${result.sequence}. The proposer opens a schedule within seconds.`, "ok"); openPitch(pitch.pitchId);
+  } catch (cause) { say(cause instanceof Error ? cause.message : "Submission failed", "error"); }
+  finally { state.submitting = false; syncForm(); }
+});
+
+/** Each cycle runs alone: a slow response never stacks another request behind it. */
+function every(intervalMs: number, cycle: () => Promise<void>): void {
+  let running = false;
+  const run = async (): Promise<void> => { if (running) return; running = true; try { await cycle(); } catch { /* the next cycle retries; the last drawn data stays */ } finally { running = false; } };
+  void run(); setInterval(() => void run(), intervalMs);
+}
+renderAccount(shell, state.visitor); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
+every(30_000, refreshCommittee); every(5_000, refreshRoom); every(2_000, refreshPitch);
+setInterval(() => { tickCountdowns(shell.discussion, nowMs()); syncForm(); }, 1_000);

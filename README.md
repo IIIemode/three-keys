@@ -9,4 +9,11 @@ Built during ETHGlobal Agentic Markets (03-06.12.2026). Work in progress: the sp
 
 ## Live demo
 
-`<DEMO_URL>` is a public testnet pitch room. It creates a capped testnet account in the visitor's browser, then relays only the visitor-signed HCS request. The private key and signature never leave that browser. Onboarding is limited to 30 accounts per day, 6 per hour, and 3 per IP/day; pitches are limited to 1–2 HBAR. `GET /api/health` reports live ENS, mirror, heartbeat, and balance checks; a non-200 response is an unhealthy room.
+`<DEMO_URL>` is a public testnet pitch room. No wallet is needed: the visitor's key is generated and kept in their browser, and the visitor's key and signature never leave the browser - the server only relays the signed bytes.
+
+1. **Account.** The browser solves an 18-bit proof of work, then a separate web sponsor creates a testnet account (0.2 HBAR) for the visitor's own public key. Limits: 30 accounts per day, 6 per hour, 3 per IP per day.
+2. **Pitch.** A swap of 1-2 HBAR into USDC or SAUCE plus a thesis of up to 500 characters is signed in the browser and submitted to the `requests` HCS topic through `POST /api/relay`, which checks the bytes and forwards them unchanged (no operator key, one message, a sponsored payer, an in-range amount).
+3. **Vote.** The page shows the three agents' verdict cards (reasons, HashScan links), the signature meter 0/2 to 2/2, the countdown and the outcome - executed only when the inner CONTRACTCALL returned `SUCCESS`. Only one pitch is open at a time, and the proposer's hourly/daily limits are shown; the form tells you when the next slot opens.
+4. **Health.** `GET /api/health` checks live invariants: the ENS committee equals the treasury's 2-of-3 key, the mirror node is fresh, each agent's signed heartbeat is younger than 540 s, and balances (sponsor, proposer operator, agent fee accounts, treasury) are above their floors. Any failure answers 503 with the failing check.
+
+The web app never reads the mirror node or RPCs from a request handler (it shares an outbound IP with the agents); it serves snapshots filled by fixed-pace background loops.

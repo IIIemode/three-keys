@@ -1,19 +1,47 @@
-# Public web room
+# Public web room: deployment
 
-The web release is deliberately separate from the agent tree: `/opt/three-keys/web` is the live release, with `web.new` during deployment and `web.prev` for rollback. It has its own frozen `pnpm install`; Node is shared at `/opt/three-keys/node`. Build `apps/web/public/dist` locally—Vite never runs on the server.
+The web release is deliberately separate from the agent tree. Agents and the proposer run from `/opt/three-keys/app`; the web room runs from `/opt/three-keys/web` (`web.new` while a release is prepared, `web.prev` for rollback). It has its own `pnpm install --frozen-lockfile`; Node is shared at `/opt/three-keys/node`. The browser client is built on the Mac (`apps/web/public/dist` is not in git) and shipped ready; Vite never runs on the server.
 
-First run is `deploy-web.sh init`, then `push-keys.sh web`, install the `three-keys-web.service` unit and enable it. The only web key is the sponsor key at `/etc/three-keys/keys/web/hedera.key`, readable by `tk-web`; no agent environment or agent key is copied into this tree.
+Runtime facts (`deploy/web.json`): the service runs as `tk-web`, binds `172.20.0.1:8795` (the Docker bridge address, never a public interface), keeps state in `/var/lib/three-keys/web` (`visitors.json`, `ip-counts.json`), and reads only one key, the sponsor key at `/etc/three-keys/keys/web/hedera.key`. No agent key, no `HEDERA_OPERATOR_KEY` and no environment file reaches this unit; the proposer's limits are read from `deploy/proposer.json` inside the web tree. Public URL: `https://threekeys.204-168-213-187.sslip.io`.
 
-Configure Caddy with:
+## First run
+
+1. `bash deploy/deve/deploy-web.sh init` - creates user `tk-web`, `/var/lib/three-keys/web` (700) and `/etc/three-keys/keys/web` (500). Idempotent.
+2. `bash deploy/deve/push-keys.sh web` - copies only `~/.config/three-keys/keys/web-sponsor.key` to `/etc/three-keys/keys/web/hedera.key` (400, `tk-web`). It does not touch the agent keys. The sponsor account (`0.0.11724508`) must hold at least 20 HBAR: health fails below that.
+3. Caddy: add the block below and reload.
+4. ufw: allow the bridge only.
+5. `bash deploy/deve/deploy-web.sh deploy`.
+
+Caddy (the server's Caddy gets the certificate for the sslip.io name itself):
 
 ```
-reverse_proxy 172.20.0.1:<bindPort>
+threekeys.204-168-213-187.sslip.io {
+    reverse_proxy 172.20.0.1:8795
+}
 ```
 
-Permit the bridge only:
+Caddy reaches the host through the `charforge-net` bridge gateway (`172.20.0.1`). Allow exactly that traffic and nothing else (`<bridge>` is `br-` plus the first 12 characters of `docker network inspect charforge-net -f '{{.Id}}'`):
 
 ```
-ufw allow in on <charforge-net bridge> from 172.20.0.0/16 to 172.20.0.1 port <bindPort> proto tcp
+ufw allow in on <bridge> from 172.20.0.0/16 to 172.20.0.1 port 8795 proto tcp
 ```
 
-Deploy with `deploy-web.sh deploy` (or no argument). It runs the local checks and build, prepares `web.new`, atomically swaps it in, then retries `/api/time` and the public health endpoint for up to 120 seconds. A health 503 is useful diagnostic output: it means a live invariant (ENS, mirror, heartbeat, or balance) is failing. Roll back with `deploy-web.sh rollback`, which restores `web.prev` and restarts only the web service.
+`trustedProxies` is `172.20.0.0/16`: only a peer from that range may set `X-Forwarded-For`, and the rightmost hop that is not a proxy is the client address used for the per-IP limits. A client that appears as a Docker-internal address (Docker can hide IPv6 clients behind the gateway) gets no per-IP quota; the global account limits still apply.
+
+## Deploy
+
+`bash deploy/deve/deploy-web.sh deploy` (or no argument) is fail-closed:
+
+1. local gate: clean `git status`, `pnpm check`, client build;
+2. server preconditions answered yes/no: user `tk-web`, sponsor key file, shared Node;
+3. `git archive HEAD` plus `apps/web/public/dist` into `/opt/three-keys/web.new`, then `pnpm install --frozen-lockfile` there;
+4. swap: old `web` becomes `web.prev` (an older `web.prev` is deleted first), `web.new` becomes `web`, the unit file is installed, `systemctl restart three-keys-web`;
+5. smoke check for up to 120 s: `http://172.20.0.1:8795/api/time` on the server, then the public `/api/health`, printing each body. Health can be 503 in the first cycles (committee, indexer and heartbeat reads fill in within about a minute); the check passes on the first 200 and fails after 120 s, with the failing check named in the last body.
+
+## Rollback
+
+`bash deploy/deve/deploy-web.sh rollback` moves `web` to `web.failed`, puts `web.prev` back, restarts only `three-keys-web` and runs the same smoke check. Agents and the proposer are not touched.
+
+## Monitoring
+
+`GET /api/health` returns 200 only when every live invariant holds, otherwise 503 with `{ok, asOf, checks}` and a short `detail` per check: `ensCommittee` (ENS committee equals the treasury 2-of-3 key, last good ENS read under 15 minutes), `mirror` (indexer polled within 2 minutes, newest mirror transaction under 120 s), `heartbeats` (each agent's own signed pulse under 540 s, with `ageSec` and `sequence`), `balances` (sponsor, proposer operator, agent fee accounts, treasury). Point an uptime monitor at the public URL and alert on any non-200. `journalctl -u three-keys-web` shows only cycle names and error classes, never request bodies, keys or addresses of visitors.

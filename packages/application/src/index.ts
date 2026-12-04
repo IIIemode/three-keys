@@ -6,3 +6,8 @@ export * from "./deliberateInput.js";
 export * from "./room.js";
 export * from "./onboarding.js";
 export * from "./health.js";
+export * from "./errors.js";
+export * from "./accountCounts.js";
+export * from "./relay.js";
+export * from "./market.js";
+export * from "./rateLimiter.js";

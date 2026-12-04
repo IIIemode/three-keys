@@ -86,9 +86,21 @@ export interface ClockPort {
 
 /** Web onboarding ports. No SDK, filesystem, or HTTP belongs in this use case. */
 export interface SponsorLedgerPort { createVisitor(publicKey: string): Promise<string>; }
-export interface VisitorStorePort { accountFor(publicKey: string): Promise<string | null>; save(publicKey: string, accountId: string): Promise<void>; }
+export interface VisitorStorePort { accountFor(publicKey: string): Promise<string | null>; save(publicKey: string, accountId: string): Promise<void>; hasAccount(accountId: string): Promise<boolean>; }
 export interface IpLimitStorePort { read(): Promise<Record<string, number[]>>; save(value: Record<string, number[]>): Promise<void>; }
 export interface AccountCreateCounterPort { createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number>; }
+export type AccountCounts = { hour: number; day: number; total: number };
+export interface AccountCountsPort { read(nowMs: number): Promise<AccountCounts>; }
+export type ChallengeInput = { challengeId: string; salt: string; expiresAt: number; mac: string };
+export interface ChallengePort { authentic(input: ChallengeInput): boolean; used(challengeId: string): boolean; markUsed(challengeId: string, expiresAt: number): void; }
+
+/** Everything a relayed transaction says about itself, read from the signed bytes and nothing else. */
+export type DecodedRelay = { topicId: string; message: Uint8Array; chunked: boolean; payer: string; transactionId: string };
+export interface RelayDecoderPort { decode(bytes: Uint8Array): DecodedRelay; }
+export interface RelayLedgerPort { submit(bytes: Uint8Array): Promise<{ transactionId: string; sequence: number }>; }
+export interface ScheduleOutcomePort { scheduledInnerResultAt(consensusTimestamp: string): Promise<string | null>; }
+export type TreasuryHoldings = { hbarTinybar: bigint; tokens: Array<{ symbol: string; balance: bigint; decimals: number }> };
+export interface TreasuryHoldingsPort { holdings(accountId: string, tokens: Array<{ symbol: string; tokenId: string }>): Promise<TreasuryHoldings>; }
 
 export interface ScheduleDecoderPort {
   decode(schedule: MirrorSchedule): { body: ScheduledSwapBody } | { error: string };

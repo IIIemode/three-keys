@@ -3,7 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "build": "vite build" },
+  "scripts": {
+    "build": "vite build"
+  },
   "dependencies": {
     "@hiero-ledger/sdk": "2.91.0",
     "@noble/hashes": "^2.4.0",
@@ -11,5 +13,8 @@
     "@three-keys/domain": "workspace:*",
     "@three-keys/infrastructure": "workspace:*"
   },
-  "devDependencies": { "vite": "8.4.1" }
+  "devDependencies": {
+    "happy-dom": "^21.0.4",
+    "vite": "8.4.1"
+  }
 }

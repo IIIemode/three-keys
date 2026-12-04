@@ -5,14 +5,16 @@
   "ensBackupRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
   "ethereumPrimaryRpc": "https://ethereum-rpc.publicnode.com",
   "ethereumBackupRpc": "https://eth.drpc.org",
-  "sponsorAccountId": "0.0.0",
+  "sponsorAccountId": "0.0.11724508",
   "sponsorKeyPath": "/etc/three-keys/keys/web/hedera.key",
-  "operatorAccountId": "0.0.0",
+  "operatorAccountId": "0.0.11597533",
   "dataDir": "/var/lib/three-keys/web",
   "bindHost": "172.20.0.1",
-  "bindPort": 3100,
-  "publicUrl": "<DEMO_URL>",
-  "trustedProxies": ["172.20.0.0/16"],
+  "bindPort": 8795,
+  "publicUrl": "https://threekeys.204-168-213-187.sslip.io",
+  "trustedProxies": [
+    "172.20.0.0/16"
+  ],
   "visitorInitialHbar": "0.2",
   "accountsPerDay": 30,
   "accountsPerHour": 6,
@@ -26,5 +28,5 @@
   "sponsorMinHbar": 20,
   "operatorMinHbar": 10,
   "feeAccountMinHbar": 5,
-  "proposerConfigPath": "deploy/proposer.json"
+  "proposerConfigPath": "/opt/three-keys/web/deploy/proposer.json"
 }

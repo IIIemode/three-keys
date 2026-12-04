@@ -32,7 +32,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 ## 3. Core flow
 
-1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage). Visitor solves an 18-bit PoW challenge; a separate web sponsor creates its account with 0.2 HBAR. Limits are 30 accounts/day, 6/hour, and 3/IP/day. Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account. Wallet connect is out of scope.
+1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage, testnet only). Visitor solves an 18-bit PoW challenge (`sha256(salt:publicKey:nonce)`, HMAC-signed challenge, one use, 5 min); a separate **web sponsor** (not the proposer operator) creates its account with a CryptoCreate funded with 0.2 HBAR, keyed by the visitor's own public key. Limits are 30 accounts/day, 6/hour, and 3/IP/day (IPv6 by /64), enforced as the larger of the mirror node's count and the server's own file, plus creations in flight; creation is serialized with a queue of at most 5. Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account. Wallet connect is out of scope.
 2. **Pitch** = structured action from the whitelist + thesis text (≤ 500 chars). Whitelist v2: `swap N HBAR -> USDC` (V1 pool 0.0.2661044) and `swap N HBAR -> SAUCE` (V1 pool 0.0.2656382) - one selector, one direction. Grants and token -> HBAR are cut.
 3. **Proposal (proposer service, holds no treasury key).** Global queue: **at most one open schedule** for the treasury. Proposer reads a fresh SaucerSwap quote, computes `minOut` (slippage ≤ 2 %), deadline, gas; creates `ScheduleCreate` with inner `ContractExecute` on V1 router: payer = treasury, payable amount = N HBAR, `expirationTime` = now + 10 min, `adminKey` = proposer key, memo = `pitchId`. Publishes a signed envelope `{v, pitchId, scheduleId, bodyHash, requestSeq}` to topic `proposals` (submit key = proposer). The visitor's own requests-topic message is the evidence, so the proposer cannot alter the thesis.
 4. **Deliberation (each agent worker independently).**
@@ -85,13 +85,14 @@ packages/application     SubmitPitch, OpenProposal, Deliberate (verify -> policy
                          ports: Ledger, Mirror, Topic, Dex, MarketDesk, Llm, NameService, Clock
 packages/infrastructure  hedera (@hiero-ledger/sdk), mirror node, saucerswap V1 (calldata, quotes), uniswap (viem: QuoterV2, pool
                          observe on Ethereum via publicnode + backup RPC), llm (one OpenAI-compatible adapter: claude and gemini via fal OpenRouter, gpt via OpenAI API), ens (viem)
-apps/web                 node:http pitch room + API, with a Vite-built browser client; HTTP handlers read only background snapshots
+apps/web                 node:http pitch room + API (not Next.js), with a Vite-built browser client; HTTP handlers read only background
+                         snapshots; released separately from the agent tree (/opt/three-keys/web)
 apps/agent               one worker binary, three instances by config (vendor, persona, key file path)
 scripts/setup            treasury, keys, topics, associations, ENS names and roles + negative checks (idempotent)
 ```
 
 - No custom Solidity. Agent Kit 4.2 not used (no scheduled ContractExecute or threshold tools [verified]); SDK directly.
-- Public starter (`create-next-app` or Scaffold HBAR) disclosed in `BUILD-PROVENANCE.md`.
+- No public starter is used for the web app (`create-next-app` was dropped for node:http + Vite); dependencies and borrowed code are listed in `BUILD-PROVENANCE.md`. The web app shares the agents' outbound IP, so no HTTP handler reads the mirror node or an RPC: fixed-pace background loops (room 3 s, committee/market/counters 60 s, health 30 s) fill in-memory snapshots, and the only network work in a request is one account creation (`POST /api/visitor`) or one relay (`POST /api/relay`). The relay never signs: the visitor's signed bytes are checked (single HCS message on the requests topic, a valid 1-2 HBAR pitch, a sponsored payer, identical node bodies) and forwarded unchanged by a client with no operator.
 - **UI - four states:** (1) committee cards from ENS with peg/stress panel; (2) pitch form; (3) live deliberation: verdict cards + signature meter 0/2 -> 2/2 + countdown; (4) outcome: executed (CONTRACTCALL link + balance delta) or rejected (deleted/expired). Counters from mirror node. Sans-serif only, headings weight ≤ 650, hierarchy by size and color.
 - **Health:** `GET /api/health` asserts the live invariants, not just uptime: ENS committee == treasury key on Hedera (set and threshold), mirror node reachable, each worker's last signed heartbeat on the `heartbeats` topic younger than 540 s (published every 240 s). Judges test asynchronously; the deploy smoke checks it with retries, not a single sleep.
 - **Heartbeat:** agents publish a signed pulse every 240 s to a separate `heartbeats` HCS topic (submit key = threshold 1 of the three agent keys). Health treats a pulse older than 540 s as unhealthy; the three fee accounts spend about 13 HBAR/day on pulses.

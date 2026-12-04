@@ -1,0 +1,177 @@
+import { describe, expect, it } from "vitest";
+import { canonicalJson } from "@three-keys/domain";
+import type { MirrorSchedule, TopicMessage } from "./ports.js";
+import { RoomIndexer } from "./room.js";
+import { committeeMembers, fakeMirror, fakeSignature, fakeVerifier, topicMessage } from "./webTestKit.js";
+
+const NOW = 2_000_000_000_000; const SEC = NOW / 1000;
+const topics = { requests: "r", proposals: "p", verdicts: "v" };
+const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n };
+const ts = (agoSec: number) => `${SEC - agoSec}.000000001`;
+const pitchBody = (pitchId: string, thesis = "because") => ({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "100000000" }, thesis });
+const proposalBody = (pitchId: string, scheduleId: string, requestSeq: number, bodyHash = "hash-1") => ({ v: 1, pitchId, scheduleId, bodyHash, requestSeq });
+function verdict(seq: number, agent: string, vote: "yes" | "no", scheduleId = "0.0.900", bodyHash = "hash-1", signer = agent): TopicMessage {
+  const payload = { v: 1, agent, pitchId: "pitch-aaaaaaaa", scheduleId, bodyHash, vote, reasons: ["r"], atMs: 1 };
+  return topicMessage(seq, { payload, sig: fakeSignature(committeeMembers.find((member) => member.label === signer)!.hederaPubkey, canonicalJson(payload)) }, { consensusTimestamp: ts(20) });
+}
+const schedule = (over: Partial<MirrorSchedule> = {}): MirrorSchedule => ({ scheduleId: "0.0.900", payerAccountId: "0.0.50", creatorAccountId: "0.0.60", memo: "pitch-aaaaaaaa", expirationSec: BigInt(SEC + 300), waitForExpiry: false, executedTimestamp: null, deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x", ...over });
+
+function world() {
+  const log: Record<string, TopicMessage[]> = { r: [], p: [], v: [] }; const schedules = new Map<string, MirrorSchedule>(); const pages: Array<{ topic: string; after: number }> = [];
+  let inner: string | null = null; let failPage: { topic: string; after: number } | null = null; const clock = { value: NOW };
+  const mirror = fakeMirror({
+    topicHeadSequence: async (topic: string) => log[topic]!.at(-1)?.sequenceNumber ?? 0,
+    topicMessagesPage: async (topic: string, after: number, limit: number) => { pages.push({ topic, after }); if (failPage !== null && failPage.topic === topic && failPage.after === after) { failPage = null; throw new Error("mirror hiccup"); } return log[topic]!.filter((message) => message.sequenceNumber > after).slice(0, limit); },
+    topicMessage: async (topic: string, seq: number) => log[topic]!.find((message) => message.sequenceNumber === seq) ?? null,
+    getSchedule: async (id: string) => schedules.get(id) ?? null,
+  } as never);
+  const indexer = new RoomIndexer({ mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, nowMs: () => clock.value, maxRequestAgeSec: 300, limits });
+  return { log, schedules, indexer, mirror, pages, clock, setInner: (value: string | null) => { inner = value; }, failNext: (topic: string, after: number) => { failPage = { topic, after }; } };
+}
+/** One request (seq 1), its proposal (seq 1) and the schedule: the common starting point. */
+async function proposedWorld() {
+  const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(60), payerAccountId: "0.0.777" }));
+  w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(50) })); w.schedules.set("0.0.900", schedule());
+  await w.indexer.tick(); return w;
+}
+
+describe("RoomIndexer binding", () => {
+  it("binds a proposal to the request at its requestSeq, not to the visitor-chosen pitchId", async () => {
+    const w = world();
+    w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa", "first writer"), { payerAccountId: "0.0.111", consensusTimestamp: ts(90) }), topicMessage(2, pitchBody("pitch-aaaaaaaa", "second writer"), { payerAccountId: "0.0.222", consensusTimestamp: ts(80) }));
+    w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 2), { consensusTimestamp: ts(50) })); w.schedules.set("0.0.900", schedule());
+    await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ requestSeq: 2, payer: "0.0.222", thesis: "second writer", proposed: true });
+  });
+  it("drops a proposal whose pitchId does not match the request at that sequence", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(60) }));
+    w.log.p!.push(topicMessage(1, proposalBody("pitch-bbbbbbbb", "0.0.900", 1), { consensusTimestamp: ts(50) })); w.schedules.set("0.0.900", schedule());
+    await w.indexer.tick(); expect(w.indexer.snapshot().pitches).toEqual([]);
+  });
+  it("fetches a request older than the 300-message backfill window by its sequence number", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(200) }));
+    for (let seq = 2; seq <= 400; seq += 1) w.log.r!.push(topicMessage(seq, { not: "a pitch" }));
+    w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(50) })); w.schedules.set("0.0.900", schedule());
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ requestSeq: 1, proposed: true });
+  });
+  it("ignores chunked and unparsable request messages", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { chunkTotal: 2 }), topicMessage(2, { pitchId: "x" }));
+    await w.indexer.tick(); expect(w.indexer.snapshot().requests).toBe(0);
+  });
+});
+
+describe("RoomIndexer cursors", () => {
+  it("starts requests and verdicts 300 behind the head and proposals from the beginning", async () => {
+    const w = world(); for (let seq = 1; seq <= 1000; seq += 1) { w.log.r!.push(topicMessage(seq, { n: seq })); w.log.v!.push(topicMessage(seq, { n: seq })); }
+    w.log.p!.push(topicMessage(1, { n: 1 }));
+    await w.indexer.tick();
+    expect(w.pages.find((page) => page.topic === "r")!.after).toBe(700); expect(w.pages.find((page) => page.topic === "v")!.after).toBe(700); expect(w.pages.find((page) => page.topic === "p")!.after).toBe(0);
+  });
+  it("reads at most five pages of 100 per topic in one tick and resumes on the next", async () => {
+    const w = world(); for (let seq = 1; seq <= 700; seq += 1) w.log.p!.push(topicMessage(seq, { n: seq }));
+    await w.indexer.tick(); expect(w.pages.filter((page) => page.topic === "p")).toHaveLength(5);
+    await w.indexer.tick(); expect(w.pages.filter((page) => page.topic === "p").map((page) => page.after)).toEqual([0, 100, 200, 300, 400, 500, 600, 700]);
+  });
+  it("keeps the progress of earlier pages when a later page fails", async () => {
+    const w = world(); for (let seq = 1; seq <= 250; seq += 1) w.log.p!.push(topicMessage(seq, { n: seq }));
+    w.failNext("p", 100); await expect(w.indexer.tick()).rejects.toThrow("hiccup");
+    await w.indexer.tick(); expect(w.pages.filter((page) => page.topic === "p").map((page) => page.after)).toEqual([0, 100, 100, 200]);
+  });
+  it("records the poll time only after a full successful tick", async () => {
+    const w = world(); expect(w.indexer.polledAt()).toBeNull(); await w.indexer.tick(); expect(w.indexer.polledAt()).toBe(NOW);
+  });
+});
+
+describe("RoomIndexer verdicts", () => {
+  it("counts a verdict only when the named agent's own key signed it", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "gpt", "yes", "0.0.900", "hash-1", "claude"), verdict(2, "claude", "yes"));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.verdicts.map((item) => item.agent)).toEqual(["claude"]);
+  });
+  it("ignores a verdict whose body hash is not the proposed schedule's", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no", "0.0.900", "other-hash"), verdict(2, "gpt", "no", "0.0.900", "other-hash"));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ verdicts: [], state: "deliberating" });
+  });
+  it("shows a verdict that arrived before its proposal once the proposal is read", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(60) })); w.log.v!.push(verdict(1, "claude", "yes")); w.schedules.set("0.0.900", schedule());
+    await w.indexer.tick(); w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(50) })); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")!.verdicts).toHaveLength(1);
+  });
+  it("turns two valid no verdicts into rejected through the domain tally", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no"));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejected");
+  });
+  it("keeps deliberating on one yes and one no", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "yes"), verdict(2, "gpt", "no"));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("deliberating");
+  });
+  it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
+    const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];
+    w.schedules.set("0.0.900", schedule({ signaturePublicKeyPrefixes: [claude.hederaPubkey.slice(0, 12), "aabbccddeeff", "0.0.60"] }));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.signatures).toBe(1);
+    w.schedules.set("0.0.900", schedule({ signaturePublicKeyPrefixes: [claude.hederaPubkey.slice(0, 12), gpt.hederaPubkey.slice(0, 12)] }));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.signatures).toBe(2);
+  });
+});
+
+describe("RoomIndexer states", () => {
+  it("is deliberating while the schedule is open and not expired", async () => {
+    const w = await proposedWorld(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "deliberating", expirationSec: SEC + 300 });
+    expect(w.indexer.snapshot().open).toEqual({ pitchId: "pitch-aaaaaaaa", scheduleId: "0.0.900", expirationSec: SEC + 300 });
+  });
+  it("is settling while the executed schedule's inner result is not readable yet", async () => {
+    const w = await proposedWorld(); w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC}.5` })); w.setInner(null);
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("settling");
+  });
+  it("is executed only when the inner CONTRACTCALL is SUCCESS", async () => {
+    const w = await proposedWorld(); w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC}.5` })); w.setInner("SUCCESS");
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "executed", outcome: "SUCCESS" });
+    expect(w.indexer.snapshot()).toMatchObject({ executed: 1, open: null });
+  });
+  it("is swapFailed when the executed schedule's inner call failed", async () => {
+    const w = await proposedWorld(); w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC}.5` })); w.setInner("CONTRACT_REVERT_EXECUTED");
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "swapFailed", outcome: "CONTRACT_REVERT_EXECUTED" }); expect(w.indexer.snapshot().executed).toBe(0);
+  });
+  it("is rejected when the proposer deleted the schedule", async () => {
+    const w = await proposedWorld(); w.schedules.set("0.0.900", schedule({ deleted: true }));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejected"); expect(w.indexer.snapshot().rejected).toBe(1);
+  });
+  it("is expired once the schedule's expiry has passed", async () => {
+    const w = await proposedWorld(); w.clock.value = NOW + 400_000;
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("expired");
+  });
+  it("stops polling the mirror for a finished pitch", async () => {
+    const w = await proposedWorld(); w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick();
+    let reads = 0; const original = w.mirror.getSchedule; w.mirror.getSchedule = async (id) => { reads += 1; return original(id); };
+    await w.indexer.tick(); expect(reads).toBe(0);
+  });
+  it("shows a request nobody proposed as waiting, then as notProposed after the proposer's window plus a minute", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(10) }));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "waiting", proposed: false });
+    w.clock.value = NOW + 361_000; expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("notProposed");
+  });
+  it("answers null for an unknown pitch", async () => { expect(world().indexer.pitch("pitch-zzzzzzzz")).toBeNull(); });
+  it("prefers the latest proposed pitch when several share one pitchId", async () => {
+    const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa", "old"), { consensusTimestamp: ts(300) }), topicMessage(2, pitchBody("pitch-aaaaaaaa", "new"), { consensusTimestamp: ts(100) }));
+    w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.901", 1), { consensusTimestamp: ts(250) }), topicMessage(2, proposalBody("pitch-aaaaaaaa", "0.0.902", 2), { consensusTimestamp: ts(60) }));
+    w.schedules.set("0.0.901", schedule({ scheduleId: "0.0.901", deleted: true })); w.schedules.set("0.0.902", schedule({ scheduleId: "0.0.902" }));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ scheduleId: "0.0.902", thesis: "new" });
+  });
+});
+
+describe("RoomIndexer feed and counters", () => {
+  it("lists only proposed pitches, so request spam cannot push them out of the feed", async () => {
+    const w = await proposedWorld(); for (let seq = 2; seq <= 250; seq += 1) w.log.r!.push(topicMessage(seq, pitchBody(`pitch-spam${String(seq).padStart(4, "0")}`), { payerAccountId: `0.0.${1000 + seq}`, consensusTimestamp: ts(5) }));
+    await w.indexer.tick(); const snapshot = w.indexer.snapshot();
+    expect(snapshot.pitches.map((pitch) => pitch.pitchId)).toEqual(["pitch-aaaaaaaa"]); expect(snapshot.requests).toBe(100);
+  });
+  it("counts unique request payers and proposed schedules", async () => {
+    const w = await proposedWorld(); w.log.r!.push(topicMessage(2, pitchBody("pitch-bbbbbbbb"), { payerAccountId: "0.0.777" }), topicMessage(3, pitchBody("pitch-cccccccc"), { payerAccountId: "0.0.778" }));
+    await w.indexer.tick(); expect(w.indexer.snapshot()).toMatchObject({ uniquePayers: 2, schedules: 1 });
+  });
+  it("reports proposer limits with the moment the next hourly slot opens", async () => {
+    const w = world(); const tight = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => null }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, nowMs: () => NOW, maxRequestAgeSec: 300, limits: { ...limits, maxSchedulesPerHour: 1 } });
+    w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(1800) })); w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(1800) })); w.schedules.set("0.0.900", schedule({ deleted: true }));
+    await tight.tick();
+    expect(tight.snapshot().limits).toMatchObject({ schedulesLastHour: 1, maxSchedulesPerHour: 1, schedulesToday: 1, nextSlotAtMs: (SEC - 1800) * 1000 + 3_600_000 });
+  });
+});

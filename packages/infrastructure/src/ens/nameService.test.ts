@@ -29,4 +29,14 @@ describe("EnsNameService", () => {
     const client = { getEnsText: async () => null };
     await expect(new EnsNameService("https://sepolia.example", client as never).readCommittee("threekeys.eth")).rejects.toThrow("threekeys.eth:committee");
   });
+
+  it("adds the agent's resolver and last verdict, and survives their failure", async () => {
+    const records: Record<string, string> = { "threekeys.eth:committee": "claude", "threekeys.eth:hedera-treasury": "0.0.7", "threekeys.eth:hcs-requests": "0.0.8", "threekeys.eth:hcs-proposals": "0.0.9", "threekeys.eth:hcs-verdicts": "0.0.10", "claude.threekeys.eth:hedera-pubkey": "02" + "a".repeat(64), "claude.threekeys.eth:hedera-account": "0.0.1", "claude.threekeys.eth:vendor": "x", "claude.threekeys.eth:model": "x", "claude.threekeys.eth:agent-context": "x", "claude.threekeys.eth:last-verdict": "yes: pitch-1" };
+    const good = { getEnsText: async ({ name, key }: { name: string; key: string }) => records[`${name}:${key}`] ?? null, getEnsResolver: async () => "0x00000000000000000000000000000000000000aa" };
+    const withExtras = await new EnsNameService("https://sepolia.example", good as never).readCommittee("threekeys.eth");
+    expect(withExtras.members[0]).toMatchObject({ lastVerdict: "yes: pitch-1", resolver: "0x00000000000000000000000000000000000000aa" });
+    const broken = { getEnsText: async ({ name, key }: { name: string; key: string }) => { if (key === "last-verdict") throw new Error("rpc"); return records[`${name}:${key}`] ?? null; }, getEnsResolver: async () => { throw new Error("rpc"); } };
+    const without = await new EnsNameService("https://sepolia.example", broken as never).readCommittee("threekeys.eth");
+    expect(without.members[0]).not.toHaveProperty("lastVerdict"); expect(without.members[0]).not.toHaveProperty("resolver");
+  });
 });

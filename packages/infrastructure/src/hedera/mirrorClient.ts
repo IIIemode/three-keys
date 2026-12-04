@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { MirrorPort, MirrorSchedule, TopicMessage, TreasuryKey } from "@three-keys/application";
+import type { MirrorPort, MirrorSchedule, ScheduleOutcomePort, TopicMessage, TreasuryHoldings, TreasuryHoldingsPort, TreasuryKey } from "@three-keys/application";
 
 type Fetch = typeof fetch;
 type Json = Record<string, any>;
@@ -99,11 +99,12 @@ function protobufKey(encoded: string): TreasuryKey {
   return { kind: "single", key: compressedSecp256k1(key) };
 }
 
-export class MirrorClient implements MirrorPort {
+export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHoldingsPort {
   private readonly base: string;
   private readonly request: Fetch;
   private readonly timeoutMs: number;
   private readonly pageLimit: number;
+  private readonly decimals = new Map<string, number>();
 
   constructor(baseUrl: string, request: Fetch = fetch, options: MirrorClientOptions = {}) {
     this.base = baseUrl.replace(/\/$/, "");
@@ -189,6 +190,26 @@ export class MirrorClient implements MirrorPort {
     } catch {
       throw new Error("mirror account balance is invalid");
     }
+  }
+
+  /** HBAR and the named token balances of one account from a single account read; token decimals are cached. */
+  async holdings(accountId: string, tokens: Array<{ symbol: string; tokenId: string }>): Promise<TreasuryHoldings> {
+    const { body } = await this.json(`/api/v1/accounts/${encodeURIComponent(accountId)}?transactions=false`);
+    const balance = body.balance;
+    if (balance === null || typeof balance !== "object" || !Array.isArray(balance.tokens)) throw new Error("mirror account balance is invalid");
+    const held = new Map<string, bigint>((balance.tokens as Json[]).map((entry) => [String(entry.token_id), BigInt(entry.balance)]));
+    return {
+      hbarTinybar: BigInt(balance.balance),
+      tokens: await Promise.all(tokens.map(async ({ symbol, tokenId }) => ({ symbol, balance: held.get(tokenId) ?? 0n, decimals: await this.tokenDecimals(tokenId) }))),
+    };
+  }
+
+  private async tokenDecimals(tokenId: string): Promise<number> {
+    const known = this.decimals.get(tokenId); if (known !== undefined) return known;
+    const { body } = await this.json(`/api/v1/tokens/${encodeURIComponent(tokenId)}`);
+    const decimals = Number(body.decimals);
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) throw new Error("mirror token decimals are invalid");
+    this.decimals.set(tokenId, decimals); return decimals;
   }
 
   async treasuryBalanceTinybar(treasuryId: string): Promise<bigint> { return this.accountBalanceTinybar(treasuryId); }
