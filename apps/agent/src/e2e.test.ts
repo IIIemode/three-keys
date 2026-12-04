@@ -73,7 +73,7 @@ class World {
       getSchedule: async (scheduleId) => this.schedules.get(scheduleId)?.schedule ?? null,
       listOpenTreasurySchedules: async () => [...this.schedules.values()].filter((entry) => entry.schedule.executedTimestamp === null && !entry.schedule.deleted).map((entry) => entry.schedule.scheduleId),
       treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => this.treasuryBalanceTinybar, accountBalanceTinybar: async () => this.treasuryBalanceTinybar,
-      accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
+      accountKey: async () => null, topicSubmitKey: async () => null,
       topicMessagesAfter: async (topic, after) => {
         const messages = this.messageTopics.get(topic)!.filter((message) => message.sequenceNumber > after);
         if (topic !== topics.verdicts || this.verdictReadLimit === null) return messages;

@@ -1,10 +1,6 @@
 import { AccountId, Client, PrivateKey, ScheduleId, ScheduleSignTransaction } from "@hiero-ledger/sdk";
 import type { SignerPort } from "@three-keys/application";
 
-export function signerStatusMeansSigned(status: string): boolean {
-  return status === "SUCCESS" || status === "NO_NEW_VALID_SIGNATURES" || status === "SCHEDULE_ALREADY_EXECUTED";
-}
-
 export async function receiptStatusWithoutValidation(response: { getReceiptQuery(client: Client): { setValidateStatus(validate: boolean): { execute(client: Client): Promise<{ status: { toString(): string } }> } } }, client: Client): Promise<string> {
   return (await response.getReceiptQuery(client).setValidateStatus(false).execute(client)).status.toString();
 }

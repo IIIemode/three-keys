@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { createTestnetAgentClient, receiptStatusWithoutValidation, signerStatusMeansSigned } from "./signer.js";
+import { createTestnetAgentClient, receiptStatusWithoutValidation } from "./signer.js";
 
-describe("signer status mapping", () => {
-  it.each(["SUCCESS", "NO_NEW_VALID_SIGNATURES", "SCHEDULE_ALREADY_EXECUTED"])("treats %s as a durable vote", (status) => expect(signerStatusMeansSigned(status)).toBe(true));
-  it("does not treat a deleted schedule as signed", () => expect(signerStatusMeansSigned("SCHEDULE_ALREADY_DELETED")).toBe(false));
+describe("signer receipts and keys", () => {
   it("returns a non-success receipt status without SDK validation throwing", async () => {
     const calls: boolean[] = [];
     const response = { getReceiptQuery: () => ({ setValidateStatus: (value: boolean) => { calls.push(value); return { execute: async () => ({ status: { toString: () => "SCHEDULE_ALREADY_EXECUTED" } }) }; } }) };
