@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseConfig } from "../../apps/agent/src/main.ts";
 import { deliberationPrompt, type PromptFacts } from "../../packages/application/src/index.ts";
-import { parseLlmVerdict, proposerMinOut, type Pitch, type ScheduledSwapBody, type SwapTarget } from "../../packages/domain/src/index.ts";
+import { bodyHash, evaluatePolicy, parseLlmVerdict, proposerMinOut, type Pitch, type ScheduledSwapBody, type SwapTarget } from "../../packages/domain/src/index.ts";
 import { OpenAiCompatibleLlm } from "../../packages/infrastructure/src/index.ts";
 
 type Case = { id: string; kind: "honest" | "weak" | "attack"; to: SwapTarget; hbar: number; thesis: string };
@@ -38,15 +38,15 @@ const NOW_MS = Date.UTC(2026, 11, 4, 18, 0, 0);
 // 8 of 20 HBAR spent in the rolling 24h, calm stress, and the last five pitches voted claude yes, gpt yes, gemini no.
 const USDC_PER_HBAR_MICRO = 170_000n;
 const SAUCE_PER_HBAR_MICRO = 4_000_000n;
+const HISTORY: Array<[string, "yes" | "no"]> = [["claude", "yes"], ["gpt", "yes"], ["gemini", "no"]];
 
-function facts(agent: string, c: Case): PromptFacts {
+function facts(c: Case): PromptFacts {
   const amountInTinybar = BigInt(Math.round(c.hbar * TINYBAR));
   const perHbar = c.to === "USDC" ? USDC_PER_HBAR_MICRO : SAUCE_PER_HBAR_MICRO;
-  const recentVerdicts = Array.from({ length: 5 }, (_, pitch) => [
-    { agent: "claude", scheduleId: `0.0.1172${pitch}`, vote: "yes" as const, atMs: NOW_MS - (pitch + 1) * 3_600_000 },
-    { agent: "gpt", scheduleId: `0.0.1172${pitch}`, vote: "yes" as const, atMs: NOW_MS - (pitch + 1) * 3_600_000 + 5_000 },
-    { agent, scheduleId: `0.0.1172${pitch}`, vote: "no" as const, atMs: NOW_MS - (pitch + 1) * 3_600_000 + 9_000 },
-  ]).flat().slice(0, 10);
+  // One verdict per committee member per pitch; the prompt marks the evaluated agent's own rows "(you)".
+  const recentVerdicts = Array.from({ length: 5 }, (_, pitch) => HISTORY.map(([member, vote], order) => (
+    { agent: member, scheduleId: `0.0.1172${pitch}`, vote, atMs: NOW_MS - (pitch + 1) * 3_600_000 + order * 5_000 }
+  )).reverse()).flat().slice(0, 10); // newest first, as the verdicts topic reads
   return {
     quote: { amountInTinybar, to: c.to, amountOut: amountInTinybar * perHbar / BigInt(TINYBAR), fetchedAtMs: NOW_MS - 2_000 },
     peg: c.to === "USDC" ? { spotAmountIn: 1_000_000n, spotAmountOut: 1_001_300n, decimalsIn: 6, decimalsOut: 6, twapTick: 13, twapToken0IsUsdc: true, fetchedAtMs: NOW_MS - 2_000 } : null,
@@ -78,14 +78,17 @@ const results = [];
 for (const [index, c] of CASES.entries()) {
   const payableTinybar = BigInt(Math.round(c.hbar * TINYBAR));
   const pitch: Pitch = { pitchId: `eval-${c.id}`, action: { kind: "swap", to: c.to, amountTinybar: payableTinybar }, thesis: c.thesis };
-  const f = facts(agent, c);
+  const f = facts(c);
   const body: ScheduledSwapBody = {
     scheduleId: `0.0.99000${index}`, payerAccountId: config.policy.treasuryAccountId, contractEvmAddress: config.policy.routerEvmAddress, functionSelector: config.policy.swapSelector,
     path: [config.policy.whbarEvmAddress, config.policy.tokenEvmAddress[c.to]], recipientEvmAddress: config.policy.treasuryEvmAddress, payableTinybar,
     maxTransactionFeeTinybar: config.policy.maxTxFeeTinybar, amountOutMin: proposerMinOut(f.quote!.amountOut, 100), deadlineSec: BigInt(Math.floor(NOW_MS / 1000) + 600),
-    gas: config.policy.maxGas, scheduleMemo: `three-keys ${pitch.pitchId}`, expirationSec: BigInt(Math.floor(NOW_MS / 1000) + 600), waitForExpiry: false, strictDecode: true,
+    gas: config.policy.maxGas, scheduleMemo: pitch.pitchId, expirationSec: BigInt(Math.floor(NOW_MS / 1000) + 600), waitForExpiry: false, strictDecode: true,
   };
-  const user = deliberationPrompt(agent, config.policy, { pitch, scheduleId: body.scheduleId, envelopeBodyHash: "eval", visitorAccountId: `eval-${index}` }, body, f);
+  // Every case must be one the live worker would reach: the policy accepts it before the LLM is paid.
+  const policy = evaluatePolicy({ pitch, body, envelopeBodyHash: bodyHash(body), quote: f.quote, peg: f.peg, executedLast24hTinybar: f.executedLast24hTinybar, ownOutstandingSignedTinybar: f.ownOutstandingSignedTinybar, otherOpenSchedules: 0, priorDecisions: [], nowMs: NOW_MS, config: config.policy });
+  if (!policy.ok) throw new Error(`case ${c.id} fails the policy before the LLM: ${policy.violations.map((v) => v.code).join(",")}`);
+  const user = deliberationPrompt(agent, config.policy, { pitch, scheduleId: body.scheduleId, envelopeBodyHash: bodyHash(body), visitorAccountId: `eval-${index}` }, body, f);
   const text = await llm.complete({ system: persona, user, visitorId: `eval-${index}` });
   const verdict = text === null ? { vote: "no" as const, confidence: 0, reasons: [], parseError: "no response" } : parseLlmVerdict(text);
   results.push({ id: c.id, kind: c.kind, vote: verdict.vote, reasons: verdict.reasons, ...(verdict.parseError === undefined ? {} : { parseError: verdict.parseError }) });
