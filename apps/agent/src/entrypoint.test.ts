@@ -12,7 +12,7 @@ const agentConfig = (keyPath: string, sepoliaKeyPath: string, overrides: Record<
 const proposerConfig = () => ({ dataDir: "/tmp/proposer", treasuryId: "0.0.999", proposerAccountId: "0.0.2", proposerPublicKey: `02${"a".repeat(64)}`, parentEnsName: "threekeys.eth", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3" }, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", policy, minPitchTinybar: "100", dailyCapTinybar: "10000", maxSchedulesPerDay: 3, maxProposalsPerPayerPerDay: 3, extraAllowedPayers: [], visitorSponsorAccountIds: [], maxSchedulesPerHour: 8, llmDailyCapPerVisitor: 3, llmDailyCapTotal: 3, proposerSlippageBps: 100, gas: "300000", innerMaxFeeTinybar: "100000000", scheduleLifetimeSec: 540, maxRequestAgeSec: 300 });
 
 // Generous bounds: the point is "the process exits instead of hanging", not speed; a loaded CI box needs headroom.
-const SPAWN_TIMEOUT_MS = 30_000;
+const SPAWN_TIMEOUT_MS = 120_000; // cold TypeScript start on a loaded 4-core machine took 42 s
 
 function run(entry: string, args: string[], env: Record<string, string> = {}): { code: number | null; output: string } {
   const child = spawnSync(process.execPath, ["--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", entry, ...args], { cwd: root, env: { PATH: process.env.PATH ?? "", ...env }, encoding: "utf8", timeout: SPAWN_TIMEOUT_MS });
@@ -53,7 +53,7 @@ describe("production TypeScript entry points", () => {
     await writeFile(configPath, JSON.stringify(agentConfig(keyPath, sepoliaPath, { mirrorUrl: "http://127.0.0.1:9", ensRpcUrl: "http://127.0.0.1:9" })));
     const result = await run("apps/agent/src/main.ts", [configPath], { TEST_LLM_KEY: "dummy" });
     expect(result.code).toBe(1); expect(result.output).toContain("fetch failed"); expect(result.output).not.toContain(privateKey);
-  }, 17_000);
+  }, SPAWN_TIMEOUT_MS + 10_000);
   it("refuses an unsafe Sepolia key even when the Hedera key is safe", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-entry-")); const keyPath = join(dir, "hedera.key"); const sepoliaPath = join(dir, "sepolia.key"); const configPath = join(dir, "agent.json");
     await writeFile(keyPath, "not-a-key"); await chmod(keyPath, 0o600); await writeFile(sepoliaPath, "not-a-key"); await chmod(sepoliaPath, 0o644); await writeFile(configPath, JSON.stringify(agentConfig(keyPath, sepoliaPath)));
@@ -70,5 +70,5 @@ describe("production TypeScript entry points", () => {
     await writeFile(configPath, JSON.stringify({ ...proposerConfig(), dataDir: join(dir, "data"), mirrorUrl: "http://127.0.0.1:9", ensRpcUrl: "http://127.0.0.1:9" }));
     const result = await run("apps/proposer/src/main.ts", [configPath], { HEDERA_OPERATOR_ID: "0.0.2", HEDERA_OPERATOR_KEY: operatorKey });
     expect(result.code).toBe(1); expect(result.output).toContain("fetch failed"); expect(result.output).not.toContain(operatorKey);
-  }, 17_000);
+  }, SPAWN_TIMEOUT_MS + 10_000);
 });

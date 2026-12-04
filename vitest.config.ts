@@ -10,5 +10,7 @@ export default defineConfig({
   test: {
     include: ["packages/*/src/**/*.test.ts", "apps/*/src/**/*.test.ts", "scripts/**/*.test.ts"],
     pool: "forks",
+    // The default 5 s fails CPU-bound tests (proof of work, fake-timer polling) when the 4-core dev machine also records video.
+    testTimeout: 30_000,
   },
 });
