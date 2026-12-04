@@ -94,3 +94,43 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
   .meter { flex-direction: column; align-items: flex-start; gap: 8px; }
 }
 .discussion > button { margin-top: 14px; }
+/* committee cards: role first, refs pinned to the bottom of every card */
+.card.member { display: flex; flex-direction: column; }
+.card.member h3.role { font-size: 1.35rem; line-height: 1.2; font-weight: 600; margin-bottom: 4px; }
+.card.member .ens-name { font-size: 0.85rem; margin: 0; overflow-wrap: anywhere; }
+.card.member .vendor { margin: 0 0 10px; font-size: 0.85rem; }
+.blurb { color: var(--text); font-size: 0.95rem; margin: 0 0 12px; }
+.prompt { margin: 0 0 12px; font-size: 0.88rem; }
+.prompt summary { color: var(--muted); cursor: pointer; }
+.prompt summary:hover { color: var(--text); }
+.prompt .persona { margin: 8px 0 0; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 0.85rem; max-height: 220px; overflow: auto; }
+.card.member .verdict-line { margin: 0 0 12px; }
+.card.member .refs { margin-top: auto; padding-top: 10px; }
+.chip { display: inline-block; font-size: 0.85rem; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--raised); font-variant-numeric: tabular-nums; }
+.chip.yes { color: var(--yes); border-color: rgba(63, 191, 127, 0.55); background: rgba(63, 191, 127, 0.1); }
+.chip.no { color: var(--no); border-color: rgba(239, 106, 98, 0.55); background: rgba(239, 106, 98, 0.1); }
+.chip:hover { text-decoration: none; filter: brightness(1.15); }
+/* thesis examples */
+.thesis-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.thesis-tools .counter { margin: 0 0 0 auto; }
+.examples, .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+button.small { font-weight: 500; font-size: 0.85rem; padding: 5px 12px; }
+button.small[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: rgba(90, 169, 255, 0.1); }
+.hint.warn { color: var(--warn); }
+/* pitch list */
+.filters { margin-bottom: 14px; }
+.pinned { margin-bottom: 14px; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.badge.open-now { color: var(--accent); background: rgba(90, 169, 255, 0.12); }
+.feed-rows { display: grid; gap: 6px; margin-top: 14px; }
+.feed-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; width: 100%; text-align: left; font-weight: 400; font-size: 0.9rem; padding: 8px 12px; background: var(--surface); }
+.feed-row.selected { border-color: var(--accent); }
+.feed-row .badge { min-width: 5.5em; text-align: center; }
+.feed-row .feed-title { font-weight: 500; }
+.feed-row .feed-votes, .feed-row .feed-time { font-variant-numeric: tabular-nums; }
+.feed-row .feed-time { margin-left: auto; }
+.feed .more { margin-top: 12px; }
+@media (max-width: 480px) {
+  .feed-row .feed-time { margin-left: 0; }
+  .thesis-tools .counter { margin-left: 0; }
+}

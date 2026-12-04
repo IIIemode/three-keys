@@ -22,6 +22,7 @@
   "powBits": 18,
   "pitchMinTinybar": "100000000",
   "pitchMaxTinybar": "200000000",
+  "maxProposalsPerPayerPerDay": 3,
   "maxRequestAgeSec": 300,
   "relayPerIpPerHour": 20,
   "heartbeatMaxAgeSec": 540,

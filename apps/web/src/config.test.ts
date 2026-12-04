@@ -24,6 +24,16 @@ describe("web config", () => {
     expect(() => parse({ ...base, trustedProxies: ["not an ip"] })).toThrow("invalid trustedProxies");
     expect(() => parse({ ...base, dataDir: undefined })).toThrow("invalid dataDir");
   });
+  it("requires the per-payer daily pitch limit to be a positive integer", async () => {
+    const base = await committed();
+    for (const bad of [undefined, 0, -1, 2.5, "3"]) expect(() => parse({ ...base, maxProposalsPerPayerPerDay: bad }), String(bad)).toThrow("invalid maxProposalsPerPayerPerDay");
+    expect(parse({ ...base, maxProposalsPerPayerPerDay: 3 }).maxProposalsPerPayerPerDay).toBe(3);
+  });
+  // maxSchedulesPerDay and maxSchedulesPerHour are not in web.json at all: loadProposerFacts reads them from proposer.json, one source.
+  it("carries the same limits as the proposer's committed config, so the page never promises what the proposer does not enforce", async () => {
+    const web = await committed(); const proposer = JSON.parse(await readFile(`${root}deploy/proposer.json`, "utf8")) as Record<string, any>;
+    expect({ maxProposalsPerPayerPerDay: web.maxProposalsPerPayerPerDay, pitchMinTinybar: web.pitchMinTinybar, pitchMaxTinybar: web.pitchMaxTinybar }).toEqual({ maxProposalsPerPayerPerDay: proposer.maxProposalsPerPayerPerDay, pitchMinTinybar: proposer.minPitchTinybar, pitchMaxTinybar: proposer.policy.perPitchCapTinybar });
+  });
 });
 
 describe("proposer facts", () => {

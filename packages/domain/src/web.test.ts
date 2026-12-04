@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clientAddress, inWindow, ipInCidr, ipLimitKey, isTerminalState, leadingZeroBits, requestState, roomLimits, validPow } from "./web.js";
+import { clientAddress, inWindow, ipInCidr, ipLimitKey, isTerminalState, leadingZeroBits, likelySkipReason, requestState, roomLimits, validPow } from "./web.js";
 
 describe("client address", () => {
   const trusted = ["172.20.0.0/16"];
@@ -58,7 +58,7 @@ describe("request state", () => {
 });
 
 describe("room limits", () => {
-  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, dailyCapTinybar: 500n, minPitchTinybar: 100n };
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
   const now = 10 * 86_400_000;
   it("reports no wait while every limit has room", () => {
     const limits = roomLimits([{ atMs: now - 1000, amountTinybar: 100n, committed: true }], now, config, []);
@@ -90,5 +90,45 @@ describe("room limits", () => {
   });
   it("ignores schedules older than a day", () => {
     expect(roomLimits([{ atMs: now - 90_000_000, amountTinybar: 400n, committed: true }], now, config, [])).toMatchObject({ schedulesToday: 0, treasurySpentTodayTinybar: "0", nextSlotAtMs: null });
+  });
+});
+
+describe("likely skip reason", () => {
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 6, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
+  const AT = 10 * 86_400_000; const HOUR = 3_600_000; const DAY = 86_400_000;
+  const request = { seq: 50, payer: "0.0.7", amountTinybar: 100n, atMs: AT };
+  const made = (requestSeq: number, createdAtMs: number, payer = "0.0.7") => ({ requestSeq, payer, createdAtMs });
+  const three = [made(10, AT - 20 * HOUR), made(11, AT - 15 * HOUR), made(12, AT - 10 * HOUR)];
+  it("names the payer budget when the payer has used up its proposals in the last 24 h", () => {
+    expect(likelySkipReason(request, three, config)).toBe("payer budget");
+  });
+  it("counts a proposal exactly 24 h old as inside the window and one a millisecond older as outside, like the proposer's >= since", () => {
+    expect(likelySkipReason(request, [made(10, AT - DAY), made(11, AT - 15 * HOUR), made(12, AT - 10 * HOUR)], config)).toBe("payer budget");
+    expect(likelySkipReason(request, [made(10, AT - DAY - 1), made(11, AT - 15 * HOUR), made(12, AT - 10 * HOUR)], config)).toBe("other");
+  });
+  it("does not charge the payer for other payers' proposals", () => {
+    expect(likelySkipReason(request, three.map((item) => ({ ...item, payer: "0.0.8" })), config)).toBe("other");
+  });
+  it("counts a proposal made after the request's own time when it belongs to an earlier request, and ignores one of a later request", () => {
+    const late = [made(10, AT - 5 * HOUR), made(11, AT - 4 * HOUR), made(12, AT + 60_000)];
+    expect(likelySkipReason(request, late, config)).toBe("payer budget");
+    expect(likelySkipReason(request, late.map((item) => ({ ...item, requestSeq: item.requestSeq + 100 })), config)).toBe("other");
+  });
+  it("names the schedule budget for the daily count, ahead of the payer budget", () => {
+    const day = [1, 2, 3, 4, 5, 6].map((n) => made(n, AT - n * 3 * HOUR, `0.0.${n + 100}`));
+    expect(likelySkipReason(request, day, config)).toBe("schedule budget");
+    expect(likelySkipReason(request, [...day, ...three], config)).toBe("schedule budget");
+  });
+  it("names the schedule budget for a full hour, which the proposer waits on and then drops as stale", () => {
+    expect(likelySkipReason(request, [made(1, AT - HOUR, "0.0.1"), made(2, AT - 60_000, "0.0.2")], config)).toBe("schedule budget");
+    expect(likelySkipReason(request, [made(1, AT - HOUR - 1, "0.0.1"), made(2, AT - 60_000, "0.0.2")], config)).toBe("other");
+  });
+  it("names an amount below the minimum or above the per-pitch cap before any budget", () => {
+    expect(likelySkipReason({ ...request, amountTinybar: 99n }, three, config)).toBe("below minimum");
+    expect(likelySkipReason({ ...request, amountTinybar: 201n }, three, config)).toBe("per-pitch cap");
+    expect(likelySkipReason({ ...request, amountTinybar: 200n }, [], config)).toBe("other");
+  });
+  it("falls back to other when no check the web can recompute fires", () => {
+    expect(likelySkipReason(request, [], config)).toBe("other");
   });
 });

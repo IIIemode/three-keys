@@ -1,7 +1,7 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import { buildPitch } from "@three-keys/domain";
-import { isFinal, newPoll, pollFailed, pollIsStale, pollSucceeded, roomGate, type PollState } from "./client/logic.js";
-import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderStale, tickCountdowns } from "./client/render.js";
+import { isFinal, newPoll, payerAllowance, pitchesLeftText, pollFailed, pollIsStale, pollSucceeded, roomGate, thesisExample, type FeedFilter, type PollState } from "./client/logic.js";
+import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderPitchesLeft, renderStale, tickCountdowns, tickRelative } from "./client/render.js";
 import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
 import { keepGlued } from "./client/typography.js";
 import type { CommitteeView, StatsView } from "./views.js";
@@ -12,6 +12,8 @@ const state: { committee: CommitteeView | null; room: RoomSnapshot | null; stats
   committee: null, room: null, stats: null, visitor: loadVisitor(), pitchId: new URL(location.href).searchParams.get("pitch"), pitch: null, submitting: false, offsetMs: 0, submitted: null,
 };
 const nowMs = (): number => Date.now() + state.offsetMs;
+/** The pitch list's filter and visible row count live here, not in the DOM, so a poll redraw keeps them. */
+const feedView: { filter: FeedFilter; rows: number } = { filter: "all", rows: 10 };
 
 /** Panels redraw only when their data changed; the form is never rebuilt. */
 const drawn = new Map<string, string>();
@@ -22,7 +24,11 @@ function say(text: string, tone: "muted" | "error" | "ok" = "muted"): void { she
 function syncForm(): void {
   const gate = roomGate(state.committee, state.room, nowMs());
   shell.gate.hidden = gate === null; shell.gate.textContent = gate ?? "";
-  shell.send.disabled = state.submitting || state.visitor === null || gate !== null;
+  const max = state.room?.limits.maxProposalsPerPayerPerDay;
+  const allowance = state.visitor === null || state.room === null || max === undefined ? null : payerAllowance(state.room.pitches, state.visitor.accountId, nowMs(), max);
+  const text = allowance === null ? null : pitchesLeftText(allowance, max!);
+  draw("left", { text }, () => renderPitchesLeft(shell, text, allowance?.left === 0));
+  shell.send.disabled = state.submitting || state.visitor === null || gate !== null || allowance?.left === 0;
   shell.send.textContent = state.submitting ? "Sending…" : "Submit signed pitch";
   if (state.visitor === null && gate === null && !state.submitting && shell.status.textContent === "") say("Get a testnet account first, then submit.");
 }
@@ -30,7 +36,8 @@ function syncForm(): void {
 function paintPitch(): void {
   const waiting = state.pitchId !== null && state.pitch === null;
   const note = !waiting ? undefined : state.submitted?.pitchId === state.pitchId && Date.now() - state.submitted.at < 90_000 ? `Submitted as HCS sequence ${state.submitted.sequence}. Waiting for the mirror node to show it…` : "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
-  draw("pitch", { pitch: state.pitch, note, committee: state.committee?.asOf, id: state.pitchId }, () => renderPitch(shell.discussion, state.pitchId === null ? null : state.pitch, { committee: state.committee, nowMs: nowMs(), onAgain: pitchAgain }, note));
+  const skipped = state.pitch?.state === "notProposed" ? state.room : null;
+  draw("pitch", { pitch: state.pitch, note, committee: state.committee?.asOf, id: state.pitchId, skipped: skipped === null ? null : { limits: skipped.limits, pitches: skipped.pitches } }, () => renderPitch(shell.discussion, state.pitchId === null ? null : state.pitch, { committee: state.committee, nowMs: nowMs(), onAgain: pitchAgain, room: skipped }, note));
 }
 
 function openPitch(pitchId: string | null): void {
@@ -41,12 +48,18 @@ function openPitch(pitchId: string | null): void {
 }
 function pitchAgain(): void { openPitch(null); say("Ready for another pitch."); shell.thesis.focus(); }
 
-function paintFeed(): void { draw("feed", { pitches: state.room?.pitches, selected: state.pitchId }, () => renderFeed(shell.feed, state.room?.pitches ?? [], state.pitchId, (id) => openPitch(id))); }
+function paintFeed(): void {
+  draw("feed", { pitches: state.room?.pitches, selected: state.pitchId, view: feedView }, () => renderFeed(shell.feed, state.room?.pitches ?? [], state.pitchId, (id) => openPitch(id), {
+    ...feedView, nowMs: nowMs(),
+    onFilter: (filter) => { feedView.filter = filter; feedView.rows = 10; paintFeed(); },
+    onMore: () => { feedView.rows += 10; paintFeed(); },
+  }));
+}
 
 async function refreshCommittee(): Promise<void> {
   const [committee, time] = await Promise.all([api<CommitteeView>("/api/committee"), api<{ serverTimeMs: number }>("/api/time")]);
   state.committee = committee; state.offsetMs = time.serverTimeMs - Date.now();
-  draw("committee", { ...committee, limits: null }, () => { renderCommittee(shell, committee); renderMarket(shell, committee); });
+  draw("committee", { ...committee, limits: null }, () => { renderCommittee(shell, committee, { nowMs: nowMs(), onOpenPitch: openPitch }); renderMarket(shell, committee); });
   const min = Number(committee.pitchRange.minTinybar) / 1e8; const max = Number(committee.pitchRange.maxTinybar) / 1e8; shell.amount.min = String(min); shell.amount.max = String(max);
   syncForm(); paintPitch();
 }
@@ -62,7 +75,9 @@ async function refreshPitch(): Promise<void> {
   paintPitch();
 }
 
-shell.thesis.addEventListener("input", () => { shell.count.textContent = `${Array.from(shell.thesis.value).length}/500`; });
+const syncCount = (): void => { shell.count.textContent = `${Array.from(shell.thesis.value).length}/500`; };
+shell.thesis.addEventListener("input", syncCount);
+for (const { kind, button } of shell.examples) button.addEventListener("click", () => { shell.thesis.value = thesisExample(kind, shell.amount.value, shell.target.value as "USDC" | "SAUCE"); syncCount(); shell.thesis.focus(); });
 shell.getAccount.addEventListener("click", async () => {
   shell.getAccount.disabled = true; shell.pow.hidden = false; shell.pow.value = 0; say("Creating a key in this browser and solving a small proof of work…");
   try {
@@ -80,7 +95,7 @@ shell.form.addEventListener("submit", async (event) => {
     const range = state.committee!.pitchRange; const amount = BigInt(pitch.action.amountTinybar);
     if (amount < BigInt(range.minTinybar) || amount > BigInt(range.maxTinybar)) throw new Error(`Amount must be between ${Number(range.minTinybar) / 1e8} and ${Number(range.maxTinybar) / 1e8} HBAR.`);
     const result = await signAndRelay(visitor, topic, JSON.stringify(pitch));
-    state.submitted = { pitchId: pitch.pitchId, sequence: result.sequence, at: Date.now() }; shell.thesis.value = ""; shell.count.textContent = "0/500";
+    state.submitted = { pitchId: pitch.pitchId, sequence: result.sequence, at: Date.now() }; shell.thesis.value = ""; syncCount();
     say(`Submitted as HCS sequence ${result.sequence}. The proposer opens a schedule within seconds.`, "ok"); openPitch(pitch.pitchId);
   } catch (cause) { say(cause instanceof Error ? cause.message : "Submission failed", "error"); }
   finally { state.submitting = false; syncForm(); }
@@ -107,4 +122,4 @@ function every(key: keyof typeof polls, cycle: () => Promise<void>): void {
 }
 renderAccount(shell, state.visitor); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
 every("committee", refreshCommittee); every("room", refreshRoom); every("pitch", refreshPitch);
-setInterval(() => { tickCountdowns(shell.discussion, nowMs()); syncForm(); paintStale(); }, 1_000);
+setInterval(() => { tickCountdowns(shell.discussion, nowMs()); tickRelative(shell.root, nowMs()); syncForm(); paintStale(); }, 1_000);

@@ -6,7 +6,7 @@ import { committeeMembers, fakeMirror, fakeSignature, fakeVerifier, topicMessage
 
 const NOW = 2_000_000_000_000; const SEC = NOW / 1000;
 const topics = { requests: "r", proposals: "p", verdicts: "v" };
-const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n };
+const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxPitchTinybar: 200_000_000n };
 const ts = (agoSec: number) => `${SEC - agoSec}.000000001`;
 const pitchBody = (pitchId: string, thesis = "because") => ({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "100000000" }, thesis });
 const proposalBody = (pitchId: string, scheduleId: string, requestSeq: number, bodyHash = "hash-1") => ({ v: 1, pitchId, scheduleId, bodyHash, requestSeq });
@@ -185,6 +185,27 @@ describe("RoomIndexer states", () => {
     const w = world(); w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(10) }));
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "waiting", proposed: false });
     w.clock.value = NOW + 361_000; expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("notProposed");
+  });
+  describe("why a skipped request was skipped", () => {
+    /** Three requests of one payer proposed `proposedAgoSec` ago, then a fourth request from the same payer that nobody proposed. */
+    async function fourthRequest(proposedAgoSec: number) {
+      const w = world(); const payer = "0.0.777";
+      for (const seq of [1, 2, 3]) {
+        w.log.r!.push(topicMessage(seq, pitchBody(`pitch-payer000${seq}`), { consensusTimestamp: ts(proposedAgoSec + 60), payerAccountId: payer }));
+        w.log.p!.push(topicMessage(seq, proposalBody(`pitch-payer000${seq}`, `0.0.90${seq}`, seq), { consensusTimestamp: ts(proposedAgoSec) }));
+      }
+      w.log.r!.push(topicMessage(4, pitchBody("pitch-payer0004"), { consensusTimestamp: ts(10), payerAccountId: payer }));
+      await w.indexer.tick(); w.clock.value = NOW + 361_000; return w;
+    }
+    it("names the payer budget on a fourth request from a payer with three proposals in 24 h", async () => {
+      const w = await fourthRequest(3_600); expect(w.indexer.pitch("pitch-payer0004")).toMatchObject({ state: "notProposed", skipReason: "payer budget" });
+    });
+    it("says other once the payer's three proposals are more than 24 h older than the request", async () => {
+      const w = await fourthRequest(90_000); expect(w.indexer.pitch("pitch-payer0004")).toMatchObject({ state: "notProposed", skipReason: "other" });
+    });
+    it("gives no skip reason to a request still waiting or already proposed", async () => {
+      const w = await fourthRequest(3_600); w.clock.value = NOW; expect(w.indexer.pitch("pitch-payer0004")!.skipReason).toBeUndefined(); expect(w.indexer.pitch("pitch-payer0001")!.skipReason).toBeUndefined();
+    });
   });
   it("answers null for an unknown pitch", async () => { expect(world().indexer.pitch("pitch-zzzzzzzz")).toBeNull(); });
   it("prefers the latest proposed pitch when several share one pitchId", async () => {

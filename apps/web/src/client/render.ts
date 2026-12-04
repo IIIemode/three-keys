@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView, MemberView, StatsView } from "../views.js";
-import { clock, formatDuration, formatHbar, isFinal, lastVerdictText, links, outcomeDetail, outcomeHeadline, reasonText, verdictSlots } from "./logic.js";
+import { chipLabel, clock, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
 
 /** Every string from a topic, ENS or the API reaches the page through textContent or a text node, never as markup. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -19,6 +19,7 @@ function panelOf(title: string, ...body: Node[]): HTMLElement { const node = el(
 export type Shell = {
   root: HTMLElement; committee: HTMLElement; market: HTMLElement; limits: HTMLElement; counters: HTMLElement; account: HTMLElement; gate: HTMLElement; status: HTMLElement; pow: HTMLProgressElement;
   form: HTMLFormElement; amount: HTMLInputElement; target: HTMLSelectElement; thesis: HTMLTextAreaElement; count: HTMLElement; send: HTMLButtonElement; getAccount: HTMLButtonElement;
+  left: HTMLElement; examples: Array<{ kind: ThesisKind; button: HTMLButtonElement }>;
   discussion: HTMLElement; feed: HTMLElement; links: HTMLElement;
   stale: { committee: HTMLElement; room: HTMLElement; pitch: HTMLElement };
 };
@@ -37,12 +38,15 @@ export function buildShell(mount: HTMLElement): Shell {
   const pow = el("progress"); pow.max = 1; pow.value = 0; pow.hidden = true;
   const amount = el("input"); amount.type = "number"; amount.step = "0.1"; amount.min = "1"; amount.max = "2"; amount.value = "1"; amount.id = "amount";
   const target = el("select"); target.id = "target"; for (const name of ["USDC", "SAUCE"]) { const option = el("option", undefined, name); option.value = name; target.append(option); }
-  const thesis = el("textarea"); thesis.id = "thesis"; thesis.rows = 5; thesis.maxLength = 500; thesis.placeholder = "Why should two of three agents approve this swap?";
-  const count = el("span", "muted counter", "0/500"); const gate = el("p", "notice"); gate.hidden = true; const status = el("p", "status muted"); status.setAttribute("role", "status");
+  const thesis = el("textarea"); thesis.id = "thesis"; thesis.rows = 5; thesis.maxLength = 500; thesis.placeholder = "Example: move 1 HBAR into USDC to cut the treasury's exposure to HBAR price swings - small size, peg inside the guard.";
+  const count = el("span", "muted counter", "0/500");
+  const left = el("p", "muted hint"); left.hidden = true;
+  const examples = thesisButtons.map(({ kind, label }) => { const button = el("button", "secondary small", label); button.type = "button"; button.dataset.example = kind; return { kind, button }; });
+  const tools = el("div", "thesis-tools"); const exampleRow = el("div", "examples"); exampleRow.setAttribute("role", "group"); exampleRow.setAttribute("aria-label", "Thesis examples"); exampleRow.append(...examples.map((item) => item.button)); tools.append(exampleRow, count); const gate = el("p", "notice"); gate.hidden = true; const status = el("p", "status muted"); status.setAttribute("role", "status");
   const send = el("button", "primary", "Submit signed pitch"); send.type = "submit"; send.disabled = true;
   const field = (label: string, id: string, input: HTMLElement, extra?: Node): HTMLElement => { const wrap = el("div", "field"); const name = el("label", undefined, label); name.htmlFor = id; wrap.append(name, input); if (extra !== undefined) wrap.append(extra); return wrap; };
   const pair = el("div", "pair"); pair.append(field("Amount (HBAR, 1-2)", "amount", amount), field("Swap into", "target", target));
-  form.append(el("h2", undefined, "Pitch the committee"), el("p", "muted", "No wallet needed. A testnet account is created for you; its private key never leaves this browser, and the server only relays bytes you already signed and cannot alter them."), account, pow, pair, field("Thesis", "thesis", thesis, count), gate, send, status);
+  form.append(el("h2", undefined, "Pitch the committee"), el("p", "muted", "No wallet needed. A testnet account is created for you; its private key never leaves this browser, and the server only relays bytes you already signed and cannot alter them."), account, left, pow, pair, field("Thesis", "thesis", thesis, tools), gate, send, status);
   account.append(getAccount);
 
   const discussion = el("section", "discussion"); const feed = el("section", "feed");
@@ -51,7 +55,7 @@ export function buildShell(mount: HTMLElement): Shell {
   const stale = { committee: notice(), room: notice(), pitch: notice() };
   root.append(header, linkRow, stale.committee, committee, market, stale.room, split, stale.pitch, discussion, feed);
   mount.replaceChildren(root);
-  return { root, committee, market, limits, counters, account, gate, status, pow, form, amount, target, thesis, count, send, getAccount, discussion, feed, links: linkRow, stale };
+  return { root, committee, market, limits, counters, account, gate, status, pow, form, amount, target, thesis, count, send, getAccount, left, examples, discussion, feed, links: linkRow, stale };
 }
 
 export function renderLinks(shell: Shell, view: CommitteeView): void {
@@ -62,20 +66,44 @@ export function renderLinks(shell: Shell, view: CommitteeView): void {
   if (topics.heartbeats !== undefined) shell.links.append(" · ", link("heartbeats", links.topic(topics.heartbeats)));
 }
 
-function memberCard(member: MemberView): HTMLElement {
-  const card = el("article", "card");
-  card.append(el("h3", undefined, member.name), el("p", "vendor", `${member.vendor} · ${member.model}`), el("p", "persona", member.agentContext));
-  card.append(el("p", "verdict-line", member.lastVerdict === undefined ? "No verdict published to ENS yet" : `Last verdict: ${lastVerdictText(member.lastVerdict)}`));
+export type CommitteeOptions = { nowMs?: number; onOpenPitch?: (pitchId: string) => void };
+
+/** The last verdict as a colored chip that opens its pitch; text that is not the agents' JSON keeps being shown as it is. */
+function verdictLine(member: MemberView, options: CommitteeOptions): HTMLElement {
+  if (member.lastVerdict === undefined) return el("p", "verdict-line muted", "No verdict published to ENS yet");
+  const chip = parseLastVerdict(member.lastVerdict);
+  if (chip === null) return el("p", "verdict-line muted", `Last verdict: ${lastVerdictText(member.lastVerdict)}`);
+  const nowMs = options.nowMs ?? Date.now();
+  const node = el("a", `chip ${chip.vote}`, chipLabel(chip, nowMs)); node.href = `?pitch=${encodeURIComponent(chip.pitchId)}`;
+  if (chip.atMs !== null) { node.title = localDateTime(chip.atMs); node.dataset.relAt = String(chip.atMs); node.dataset.relPrefix = chip.vote === "yes" ? "Yes" : "No"; }
+  node.addEventListener("click", (event) => {
+    if (options.onOpenPitch === undefined || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault(); options.onOpenPitch(chip.pitchId);
+  });
+  const wrap = el("p", "verdict-line"); wrap.append(node); return wrap;
+}
+
+function memberCard(member: MemberView, index: number, options: CommitteeOptions): HTMLElement {
+  const card = el("article", "card member");
+  const role = committeeRole(member.agentContext); const blurb = roleBlurb(role);
+  card.append(el("h3", "role", role ?? member.name));
+  if (role !== null) card.append(el("p", "ens-name muted", member.name));
+  card.append(el("p", "vendor", `${member.vendor} · ${member.model}`));
+  if (blurb !== null) card.append(el("p", "blurb", blurb));
+  const prompt = el("details", "prompt"); prompt.dataset.slot = String(index); prompt.append(el("summary", undefined, "Show prompt (from ENS)"), el("p", "persona", member.agentContext));
+  card.append(prompt, verdictLine(member, options));
   const refs = el("p", "refs muted"); refs.append(link("ENS", links.ens(member.name)), " · ", link("Hedera account", links.account(member.hederaAccount)));
   if (member.resolver !== undefined) refs.append(" · ", link("resolver", links.resolver(member.resolver)));
   card.append(refs); return card;
 }
 
-export function renderCommittee(shell: Shell, view: CommitteeView): void {
+export function renderCommittee(shell: Shell, view: CommitteeView, options: CommitteeOptions = {}): void {
+  const opened = new Set([...shell.committee.querySelectorAll<HTMLElement>("details[open]")].map((node) => node.dataset.slot));
   const grid = el("div", "grid cards");
   if (view.committee === undefined) grid.append(el("p", "error", `Committee not available: ${view.reason}`));
-  else if (!view.ready) { grid.append(el("p", "error", `The room is refusing pitches: ${view.reason}`)); for (const member of view.committee.members) grid.append(memberCard(member)); }
-  else for (const member of view.committee.members) grid.append(memberCard(member));
+  else if (!view.ready) { grid.append(el("p", "error", `The room is refusing pitches: ${view.reason}`)); view.committee.members.forEach((member, index) => grid.append(memberCard(member, index, options))); }
+  else view.committee.members.forEach((member, index) => grid.append(memberCard(member, index, options)));
+  for (const node of grid.querySelectorAll<HTMLDetailsElement>("details")) node.open = opened.has(node.dataset.slot);
   shell.committee.replaceChildren(el("h2", undefined, "The committee"), grid);
   renderLinks(shell, view);
 }
@@ -114,7 +142,7 @@ export function renderCounters(shell: Shell, stats: StatsView | null): void {
   shell.counters.append(fact("Accounts created", stats.accounts === null ? "n/a" : String(stats.accounts)), fact("Unique pitchers", String(stats.uniquePayers)), fact("Pitches proposed", String(stats.pitches)), fact("Executed", String(stats.executed)), fact("Rejected", String(stats.rejected)));
 }
 
-export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void };
+export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void; room?: RoomSnapshot | null };
 
 function verdictCard(slot: ReturnType<typeof verdictSlots>[number], topic: string | undefined): HTMLElement {
   const card = el("article", `card verdict ${slot.verdict === null ? "pending" : slot.verdict.vote}`);
@@ -139,7 +167,7 @@ export function renderPitch(panel: HTMLElement, pitch: RoomPitch | null, context
   if (pitch === null) { if (note !== undefined) panel.append(el("h2", undefined, "Your pitch"), el("p", "muted", note)); return; }
   const final = isFinal(pitch.state);
   panel.append(el("h2", undefined, "Your pitch"));
-  const head = el("div", `headline ${pitch.state}`); head.append(el("h3", undefined, outcomeHeadline[pitch.state]), el("p", undefined, outcomeDetail[pitch.state])); panel.append(head);
+  const head = el("div", `headline ${pitch.state}`); head.append(el("h3", undefined, outcomeHeadline[pitch.state]), el("p", undefined, pitch.state === "notProposed" ? skipDetail(pitch, { room: context.room ?? null, range: context.committee?.pitchRange ?? null, nowMs: context.nowMs }) : outcomeDetail[pitch.state])); panel.append(head);
   const quote = el("blockquote", "thesis"); quote.append(el("p", "thesis-meta", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target} · from ${pitch.payer}`), el("p", undefined, pitch.thesis)); panel.append(quote);
   if (pitch.proposed && context.committee?.committee !== undefined) {
     const topic = context.committee.committee.topics.verdicts; const grid = el("div", "grid cards");
@@ -160,16 +188,56 @@ export function tickCountdowns(root: ParentNode, nowMs: number): void {
   for (const node of root.querySelectorAll<HTMLElement>("[data-expires]")) node.textContent = formatDuration(Number(node.dataset.expires) - nowMs / 1000);
 }
 
-export function renderFeed(panel: HTMLElement, pitches: RoomPitch[], selected: string | null, onOpen: (pitchId: string) => void): void {
-  panel.replaceChildren(el("h2", undefined, "Proposed pitches"));
-  if (pitches.length === 0) { panel.append(el("p", "muted", "Nothing has reached the committee yet. Be the first.")); return; }
-  const grid = el("div", "grid cards");
-  for (const pitch of pitches) {
-    const card = el("button", `card feed-card${pitch.pitchId === selected ? " selected" : ""}`); card.type = "button";
-    card.append(el("span", `badge ${pitch.state}`, outcomeHeadline[pitch.state]), el("span", "feed-title", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target}`), el("span", "feed-thesis", pitch.thesis));
-    card.onclick = () => onOpen(pitch.pitchId); grid.append(card);
+/** Updates relative times ("12 min ago") in place, so a chip or row never waits for the next data change to age. */
+export function tickRelative(root: ParentNode, nowMs: number): void {
+  for (const node of root.querySelectorAll<HTMLElement>("[data-rel-at]")) {
+    const time = relativeTime(Number(node.dataset.relAt), nowMs); const next = node.dataset.relPrefix === undefined ? time : `${node.dataset.relPrefix} \u00B7 ${time}`;
+    if ((node.textContent ?? "").replace(/\u00A0/g, " ") !== next) node.textContent = next;
   }
-  panel.append(grid);
+}
+
+export type FeedOptions = { filter?: FeedFilter; rows?: number; nowMs?: number; onFilter?: (filter: FeedFilter) => void; onMore?: () => void };
+const emptyFilterText: Record<FeedFilter, string> = { all: "Nothing has reached the committee yet. Be the first.", executed: "No executed pitches yet.", rejected: "No rejected pitches yet.", other: "No other pitches yet." };
+
+function feedCard(pitch: RoomPitch, selected: string | null, onOpen: (pitchId: string) => void, open: boolean): HTMLElement {
+  const card = el("button", `card feed-card${pitch.pitchId === selected ? " selected" : ""}`); card.type = "button";
+  const badge = el("span", `badge ${pitch.state}`, outcomeHeadline[pitch.state]);
+  if (open) { const badges = el("span", "badges"); badges.append(badge, el("span", "badge open-now", "Open now")); card.append(badges); } else card.append(badge);
+  card.append(el("span", "feed-title", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target}`), el("span", "feed-thesis", pitch.thesis));
+  card.onclick = () => onOpen(pitch.pitchId); return card;
+}
+
+function feedRow(pitch: RoomPitch, selected: string | null, onOpen: (pitchId: string) => void, nowMs: number): HTMLElement {
+  const node = el("button", `feed-row${pitch.pitchId === selected ? " selected" : ""}`); node.type = "button";
+  const at = (pitch.createdAtSec ?? pitch.requestedAtSec) * 1000; const time = el("span", "feed-time muted", relativeTime(at, nowMs)); time.dataset.relAt = String(at);
+  node.append(el("span", `badge ${pitch.state}`, shortState[pitch.state]), el("span", "feed-title", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target}`), el("span", "feed-votes muted", votesText(pitch)), time);
+  node.onclick = () => onOpen(pitch.pitchId); return node;
+}
+
+/** Pitches, newest first: the open one pinned, five full cards, then compact rows behind "Show more". Filter and row count belong to the caller, so a poll redraw keeps them. */
+export function renderFeed(panel: HTMLElement, pitches: RoomPitch[], selected: string | null, onOpen: (pitchId: string) => void, options: FeedOptions = {}): void {
+  const filter = options.filter ?? "all"; const nowMs = options.nowMs ?? Date.now();
+  const focused = panel.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+  panel.replaceChildren(el("h2", undefined, "Pitches"));
+  if (pitches.length === 0) { panel.append(el("p", "muted", emptyFilterText.all)); return; }
+  const bar = el("div", "filters"); bar.setAttribute("role", "group"); bar.setAttribute("aria-label", "Filter pitches");
+  for (const item of feedFilters) {
+    const button = el("button", "secondary small", item.label); button.type = "button"; button.dataset.key = `filter-${item.filter}`; button.setAttribute("aria-pressed", String(item.filter === filter));
+    button.onclick = () => options.onFilter?.(item.filter); bar.append(button);
+  }
+  panel.append(bar);
+  const layout = feedLayout(pitches, filter, options.rows ?? 10);
+  if (layout.pinned !== null) { const pinned = el("div", "grid cards pinned"); pinned.append(feedCard(layout.pinned, selected, onOpen, true)); panel.append(pinned); }
+  if (layout.cards.length === 0 && layout.rows.length === 0) panel.append(el("p", "muted", emptyFilterText[filter]));
+  if (layout.cards.length > 0) { const grid = el("div", "grid cards"); for (const pitch of layout.cards) grid.append(feedCard(pitch, selected, onOpen, false)); panel.append(grid); }
+  if (layout.rows.length > 0) { const list = el("div", "feed-rows"); for (const pitch of layout.rows) list.append(feedRow(pitch, selected, onOpen, nowMs)); panel.append(list); }
+  if (layout.hiddenRows > 0) { const more = el("button", "secondary small more", "Show more"); more.type = "button"; more.dataset.key = "more"; more.onclick = () => options.onMore?.(); panel.append(more); }
+  if (focused !== undefined) [...panel.querySelectorAll<HTMLElement>("[data-key]")].find((node) => node.dataset.key === focused)?.focus();
+}
+
+/** The line under the account about this account's daily pitch allowance; hidden without an account or before the room loads. */
+export function renderPitchesLeft(shell: Shell, text: string | null, exhausted: boolean): void {
+  shell.left.hidden = text === null; shell.left.textContent = text ?? ""; shell.left.className = exhausted ? "hint warn" : "muted hint";
 }
 
 export function renderAccount(shell: Shell, account: { accountId: string } | null): void {

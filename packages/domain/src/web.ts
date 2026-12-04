@@ -103,8 +103,8 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
 }
 
 export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; executedAtSec?: number };
-export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint };
-export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
+export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint; maxPitchTinybar: bigint };
+export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
 
 const HOUR = 3_600_000; const DAY = 86_400_000;
 
@@ -133,5 +133,28 @@ export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number
     for (const debit of window) { left -= debit.tinybar; at = debit.atSec * 1000 + DAY; if (left + config.minPitchTinybar <= config.dailyCapTinybar) break; }
     frees.push(at ?? nowMs + DAY);
   }
-  return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees) };
+  return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, maxProposalsPerPayerPerDay: config.maxProposalsPerPayerPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees) };
+}
+
+export type SkipReason = "payer budget" | "schedule budget" | "below minimum" | "per-pitch cap" | "other";
+export type SkipRequest = { seq: number; payer: string; amountTinybar: bigint; atMs: number };
+export type SkipProposal = { requestSeq: number; payer: string; createdAtMs: number };
+
+/**
+ * Why the proposer most likely skipped a request, from public data only. It repeats the proposer's checks in the proposer's order
+ * (below minimum, per-pitch cap, the hourly and daily schedule budgets, the payer budget) with the same windows (`createdAtMs >= now - window`).
+ * The proposer's own "now" is its tick time, which the web cannot see; the request's consensus time stands in for it, and only
+ * proposals of earlier requests count, because the proposer works the topic in sequence order. The hourly limit makes the proposer wait,
+ * not skip, so such a request ages out as stale: it reads as a schedule budget too. Anything the web cannot recompute (policy, quote,
+ * treasury balance, an unsponsored payer, a duplicate pitchId) is "other".
+ */
+export function likelySkipReason(request: SkipRequest, proposals: readonly SkipProposal[], config: RoomLimitConfig): SkipReason {
+  if (request.amountTinybar < config.minPitchTinybar) return "below minimum";
+  if (request.amountTinybar > config.maxPitchTinybar) return "per-pitch cap";
+  const earlier = proposals.filter((item) => item.requestSeq < request.seq);
+  if (earlier.filter((item) => item.createdAtMs >= request.atMs - HOUR).length >= config.maxSchedulesPerHour) return "schedule budget";
+  const since = request.atMs - DAY;
+  if (earlier.filter((item) => item.createdAtMs >= since).length >= config.maxSchedulesPerDay) return "schedule budget";
+  if (earlier.filter((item) => item.payer === request.payer && item.createdAtMs >= since).length >= config.maxProposalsPerPayerPerDay) return "payer budget";
+  return "other";
 }
