@@ -32,7 +32,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 ## 3. Core flow
 
-1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage). Visitor solves a short challenge; backend sends 0.5 HBAR to the EVM alias (hollow account, ~1 HBAR creation fee paid by the separate web sponsor). Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account -> account completes. Sponsor wallet has a hard daily cap; one claim per browser challenge; proposer also enforces `maxSchedulesPerHour`. Wallet connect is out of scope.
+1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage). Visitor solves an 18-bit PoW challenge; a separate web sponsor creates its account with 0.2 HBAR. Limits are 30 accounts/day, 6/hour, and 3/IP/day. Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account. Wallet connect is out of scope.
 2. **Pitch** = structured action from the whitelist + thesis text (≤ 500 chars). Whitelist v2: `swap N HBAR -> USDC` (V1 pool 0.0.2661044) and `swap N HBAR -> SAUCE` (V1 pool 0.0.2656382) - one selector, one direction. Grants and token -> HBAR are cut.
 3. **Proposal (proposer service, holds no treasury key).** Global queue: **at most one open schedule** for the treasury. Proposer reads a fresh SaucerSwap quote, computes `minOut` (slippage ≤ 2 %), deadline, gas; creates `ScheduleCreate` with inner `ContractExecute` on V1 router: payer = treasury, payable amount = N HBAR, `expirationTime` = now + 10 min, `adminKey` = proposer key, memo = `pitchId`. Publishes a signed envelope `{v, pitchId, scheduleId, bodyHash, requestSeq}` to topic `proposals` (submit key = proposer). The visitor's own requests-topic message is the evidence, so the proposer cannot alter the thesis.
 4. **Deliberation (each agent worker independently).**
@@ -85,7 +85,7 @@ packages/application     SubmitPitch, OpenProposal, Deliberate (verify -> policy
                          ports: Ledger, Mirror, Topic, Dex, MarketDesk, Llm, NameService, Clock
 packages/infrastructure  hedera (@hiero-ledger/sdk), mirror node, saucerswap V1 (calldata, quotes), uniswap (viem: QuoterV2, pool
                          observe on Ethereum via publicnode + backup RPC), llm (one OpenAI-compatible adapter: claude and gemini via fal OpenRouter, gpt via OpenAI API), ens (viem)
-apps/web                 Next.js pitch room + API (onboarding, proposer)
+apps/web                 node:http pitch room + API, with a Vite-built browser client; HTTP handlers read only background snapshots
 apps/agent               one worker binary, three instances by config (vendor, persona, key file path)
 scripts/setup            treasury, keys, topics, associations, ENS names and roles + negative checks (idempotent)
 ```

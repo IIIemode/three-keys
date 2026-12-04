@@ -5,6 +5,7 @@
     { "path": "./packages/application" },
     { "path": "./packages/infrastructure" },
     { "path": "./apps/agent" },
-    { "path": "./apps/proposer" }
+    { "path": "./apps/proposer" },
+    { "path": "./apps/web" }
   ]
 }

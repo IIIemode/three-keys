@@ -1,5 +1,11 @@
 # deve server kit
 
+## Public web room
+
+The web release is deliberately separate at `/opt/three-keys/web`; it never shares an agent tree or its environment files. First run: `deploy/deve/deploy-web.sh init`, `deploy/deve/push-keys.sh web`, then install and enable `three-keys-web.service`. Deploy with `deploy/deve/deploy-web.sh`; reverse the two release directories with `deploy/deve/deploy-web.sh rollback`.
+
+Configure Caddy with `reverse_proxy 172.20.0.1:<bindPort>`. Permit only the Docker bridge with `ufw allow in on <charforge-net bridge> from 172.20.0.0/16 to 172.20.0.1 port <bindPort> proto tcp`. Monitor the public `/api/health`; a 503 means an invariant is failing, not merely that the process is alive.
+
 Copy only tracked sources for the first deploy: `git archive HEAD | ssh hetzner-n8n 'install -d -m 755 /opt/three-keys/app && tar -x -C /opt/three-keys/app'`, then run `deploy/deve/install.sh` as root on `hetzner-n8n`. The server must already contain root-only `/etc/three-keys/fal.env` and `/etc/three-keys/openai.env`.
 
 For a redeploy, keep the committee running while the release is prepared:

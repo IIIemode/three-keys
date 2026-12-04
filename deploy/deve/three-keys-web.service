@@ -1,0 +1,26 @@
+[Unit]
+Description=Three Keys public pitch room
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tk-web
+WorkingDirectory=/opt/three-keys/web
+ExecStart=/opt/three-keys/node/bin/node --experimental-transform-types --import /opt/three-keys/web/scripts/setup/ts-resolve.mjs /opt/three-keys/web/apps/web/src/main.ts /opt/three-keys/web/deploy/web.json
+Restart=always
+RestartSec=10
+MemoryMax=512M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/three-keys/web
+ReadOnlyPaths=/etc/three-keys/keys/web
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

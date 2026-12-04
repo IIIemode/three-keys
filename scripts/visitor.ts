@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
-import { canonicalVerdictPayload, parsePitch, parseVerdictEnvelope } from "@three-keys/domain";
+import { buildPitch as buildDomainPitch, canonicalVerdictPayload, parseVerdictEnvelope } from "@three-keys/domain";
 import { createTestnetProposerClient, HederaVerdictVerifier, MirrorClient } from "@three-keys/infrastructure";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -18,12 +18,8 @@ const mirror = new MirrorClient("https://testnet.mirrornode.hedera.com");
 function dirname(path: string): string { return path.slice(0, Math.max(path.lastIndexOf("/"), 0)) || "."; }
 function visitorPath(name: string): string { if (!/^[a-z0-9-]{1,48}$/.test(name)) throw new Error("visitor name must be lowercase letters, digits or hyphens"); return join(visitorDir, `${name}.key`); }
 function hashscan(id: string): string { return `https://hashscan.io/testnet/account/${id}`; }
-export function buildPitch(name: string, target: "USDC" | "SAUCE", hbar: string, thesis: string): { pitchId: string; action: { kind: "swap"; to: "USDC" | "SAUCE"; amountTinybar: string }; thesis: string } {
-  if (!/^[0-9]+(?:\.[0-9]{1,8})?$/.test(hbar) || Number(hbar) <= 0) throw new Error("hbar must be a positive decimal with at most 8 decimals");
-  const [whole, fraction = ""] = hbar.split("."); const amountTinybar = (BigInt(whole!) * 100_000_000n + BigInt((fraction + "00000000").slice(0, 8))).toString();
-  const pitch = { pitchId: `pitch-${crypto.randomUUID().replace(/-/g, "")}`, action: { kind: "swap" as const, to: target, amountTinybar }, thesis };
-  const parsed = parsePitch(pitch); if ("error" in parsed) throw new Error(parsed.error);
-  return pitch;
+export function buildPitch(_name: string, target: "USDC" | "SAUCE", hbar: string, thesis: string): { pitchId: string; action: { kind: "swap"; to: "USDC" | "SAUCE"; amountTinybar: string }; thesis: string } {
+  return buildDomainPitch(target, hbar, thesis, `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
 }
 async function loadVisitor(name: string): Promise<{ accountId: string; key: import("@hiero-ledger/sdk").PrivateKey }> {
   const [accountId, text] = (await readFile(visitorPath(name), "utf8")).trim().split("\n");

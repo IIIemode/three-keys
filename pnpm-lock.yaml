@@ -191,6 +191,9 @@ importers:
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11))
@@ -219,6 +222,28 @@ importers:
         specifier: workspace:*
         version: link:../../packages/infrastructure
 
+  apps/web:
+    dependencies:
+      '@hiero-ledger/sdk':
+        specifier: 2.91.0
+        version: 2.91.0
+      '@noble/hashes':
+        specifier: ^2.4.0
+        version: 2.4.0
+      '@three-keys/application':
+        specifier: workspace:*
+        version: link:../../packages/application
+      '@three-keys/domain':
+        specifier: workspace:*
+        version: link:../../packages/domain
+      '@three-keys/infrastructure':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure
+    devDependencies:
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)
+
   packages/application:
     dependencies:
       '@three-keys/domain':
@@ -227,6 +252,9 @@ importers:
 
   packages/domain:
     dependencies:
+      '@noble/curves':
+        specifier: 2.2.0
+        version: 2.2.0
       '@noble/hashes':
         specifier: ^2.4.0
         version: 2.4.0

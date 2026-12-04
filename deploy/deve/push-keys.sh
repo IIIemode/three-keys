@@ -2,6 +2,10 @@
 set -euo pipefail
 
 key_root="${HOME}/.config/three-keys/keys"
+if [[ ${1:-} == web ]]; then
+  ssh hetzner-n8n "install -m 400 -o tk-web -g tk-web /dev/stdin /etc/three-keys/keys/web/hedera.key" < "${key_root}/web-sponsor.key"
+  exit 0
+fi
 for pair in "claude:a" "gpt:b" "gemini:c"; do
   name=${pair%%:*}; slot=${pair##*:}
   ssh hetzner-n8n "install -m 400 -o tk-${name} -g tk-${name} /dev/stdin /etc/three-keys/keys/${name}/hedera.key" < "${key_root}/agent-${slot}.key"

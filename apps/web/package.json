@@ -1,0 +1,15 @@
+{
+  "name": "@three-keys/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "dependencies": {
+    "@hiero-ledger/sdk": "2.91.0",
+    "@noble/hashes": "^2.4.0",
+    "@three-keys/application": "workspace:*",
+    "@three-keys/domain": "workspace:*",
+    "@three-keys/infrastructure": "workspace:*"
+  },
+  "devDependencies": { "vite": "8.4.1" }
+}

@@ -68,6 +68,8 @@ export type CommitteeMember = {
   vendor: string;
   model: string;
   agentContext: string;
+  lastVerdict?: string;
+  resolver?: string;
 };
 
 export interface NameServicePort {

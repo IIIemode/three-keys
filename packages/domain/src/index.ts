@@ -4,6 +4,7 @@ export * from "./heartbeat.js";
 export * from "./peg.js";
 export * from "./policy.js";
 export * from "./proposalEnvelope.js";
+export * from "./visitor.js";
 export * from "./quorum.js";
 export * from "./scheduledBody.js";
 export * from "./verdict.js";
