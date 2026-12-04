@@ -254,20 +254,20 @@ describe("the pitch list", () => {
     expect(first.textContent).toContain("Open now"); expect(count(".feed-card")).toBe(1); expect(shell.feed.querySelector(".pinned .feed-card")).toBe(first);
     feed([made("pitch-open0001", "deliberating", 1), ...executed(3)], { filter: "all" }); expect(count(".feed-card")).toBe(4); expect(count(".open-now")).toBe(1);
   });
-  it("shows the five newest as full cards and the rest as compact rows, ten at first", () => {
-    feed(executed(30)); expect(count(".feed-card")).toBe(5); expect(count(".feed-row")).toBe(10); expect(shell.feed.querySelector(".more")).not.toBeNull();
+  it("shows the four newest as full cards, one even row, and the rest as compact rows, ten at first", () => {
+    feed(executed(30)); expect(count(".feed-card")).toBe(4); expect(count(".feed-row")).toBe(10); expect(shell.feed.querySelector(".more")).not.toBeNull();
     expect(shell.feed.querySelector(".feed-row .feed-title")!.textContent).toBe("1 HBAR into USDC");
   });
   it("adds ten rows per step and drops the button once every row is shown", () => {
     const more = vi.fn(); feed(executed(30), { rows: 20, onMore: more }); expect(count(".feed-row")).toBe(20); shell.feed.querySelector<HTMLButtonElement>(".more")!.click(); expect(more).toHaveBeenCalledOnce();
-    feed(executed(30), { rows: 30 }); expect(count(".feed-row")).toBe(25); expect(shell.feed.querySelector(".more")).toBeNull();
+    feed(executed(30), { rows: 30 }); expect(count(".feed-row")).toBe(26); expect(shell.feed.querySelector(".more")).toBeNull();
   });
   it("writes each row as status, amount and token, votes in one format, and age", () => {
-    const yes = (agent: string) => verdict(agent, "yes", ["ok"]); feed([...executed(5), made("pitch-row000001", "executed", 12, { verdicts: [yes("claude"), yes("gpt"), verdict("gemini", "no", ["x"])] })]);
+    const yes = (agent: string) => verdict(agent, "yes", ["ok"]); feed([...executed(4), made("pitch-row000001", "executed", 12, { verdicts: [yes("claude"), yes("gpt"), verdict("gemini", "no", ["x"])] })]);
     const row = shell.feed.querySelector<HTMLElement>(".feed-row")!; expect([...row.children].map((node) => node.textContent)).toEqual(["Executed", "1 HBAR into USDC", "2 yes · 1 no", "12 min ago"]);
   });
   it("opens a pitch from a row the way a card does, and marks the selected one", () => {
-    const open = vi.fn(); feed(executed(8), {}, "pitch-exec0006", open); const rows = shell.feed.querySelectorAll<HTMLButtonElement>(".feed-row"); expect(rows[1]!.classList.contains("selected")).toBe(true); rows[0]!.click(); expect(open).toHaveBeenCalledWith("pitch-exec0005");
+    const open = vi.fn(); feed(executed(8), {}, "pitch-exec0005", open); const rows = shell.feed.querySelectorAll<HTMLButtonElement>(".feed-row"); expect(rows[1]!.classList.contains("selected")).toBe(true); rows[0]!.click(); expect(open).toHaveBeenCalledWith("pitch-exec0004");
   });
   it("ages row times in place", () => {
     feed(executed(8)); const time = shell.feed.querySelector(".feed-time")!; tickRelative(shell.root, NOW + 3 * 3_600_000); expect(shell.feed.querySelector(".feed-time")).toBe(time); expect(time.textContent).toBe("3 h ago");
