@@ -64,4 +64,14 @@ describe("file stores", () => {
     const journal = { requestCursor: 4, verdictCursor: 7, skips: [], skipCount: 0, sponsoredPayers: [], proposals: [{ pitchId: "pitch-1234", requestSeq: 4, requestPayer: "0.0.9", amountTinybar: 100n, target: "USDC" as const, createdAtMs: 1, validStartSec: 2n, transactionId: "0.0.8@2.000000001", scheduleId: "0.0.11", expirationSec: 3n, bodyHash: "a".repeat(64), verdictsFrom: 7, state: "published" as const, body: { scheduleId: "0.0.11", payerAccountId: "0.0.7", contractEvmAddress: "0x" + "a".repeat(40), functionSelector: "0x7ff36ab5", path: ["0x" + "b".repeat(40), "0x" + "c".repeat(40)], recipientEvmAddress: "0x" + "d".repeat(40), payableTinybar: 4n, maxTransactionFeeTinybar: 5n, amountOutMin: 6n, deadlineSec: 7n, gas: 8n, scheduleMemo: "pitch-1234", expirationSec: 9n, waitForExpiry: false, strictDecode: true } }] };
     await new FileProposerJournal(path).save(journal); expect(await new FileProposerJournal(path).load()).toEqual(journal);
   });
+  it("fails the proposer journal load on a corrupt verdictsFrom and accepts an absent one", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "three-keys-proposer-journal-")); const path = join(dir, "proposer-journal.json");
+    const proposal = { pitchId: "pitch-1234", requestSeq: 4, requestPayer: "0.0.9", amountTinybar: "100", target: "USDC", createdAtMs: 1, validStartSec: "2", state: "created" };
+    const write = (extra: Record<string, unknown>) => writeFile(path, JSON.stringify({ requestCursor: 4, verdictCursor: 7, skips: [], proposals: [{ ...proposal, ...extra }] }));
+    await write({}); expect((await new FileProposerJournal(path).load())!.proposals[0]!.verdictsFrom).toBeUndefined();
+    await write({ verdictsFrom: 0 }); expect((await new FileProposerJournal(path).load())!.proposals[0]!.verdictsFrom).toBe(0);
+    for (const verdictsFrom of [-1, 1.5, "7", null, 2 ** 53]) {
+      await write({ verdictsFrom }); await expect(new FileProposerJournal(path).load()).rejects.toThrow("invalid proposer journal");
+    }
+  });
 });
