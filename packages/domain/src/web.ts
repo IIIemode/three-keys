@@ -1,4 +1,5 @@
 import { sha256 } from "@noble/hashes/sha2.js";
+import { RESERVATION_GRACE_SEC, reservationHeld } from "./policy.js";
 
 type ParsedIp = { bits: 32 | 128; value: bigint };
 
@@ -104,10 +105,12 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
 
 /**
  * One proposed schedule as the panel counts it against the treasury cap.
- * `committed`: the proposer and the agents hold its value against the cap; the hold lasts until `holdUntilSec` (expiry + 60 s), or with no known end when the expiry is unknown.
+ * `committed`: the schedule claims the cap at all - every proposed schedule with a known `expirationSec` (whatever its display
+ * state), and an open one of unknown expiry; a final one of unknown expiry claims nothing. A claim with a known expiry holds while
+ * `reservationHeld(expirationSec, now)`; one of unknown expiry holds with no known end.
  * `executedAtSec`: a swap whose success debit may still be on its way; it stays counted until the debit list reaches this second.
  */
-export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; holdUntilSec?: number; executedAtSec?: number };
+export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; expirationSec?: number; executedAtSec?: number };
 export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint; maxPitchTinybar: bigint };
 export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
 
@@ -116,11 +119,13 @@ const HOUR = 3_600_000; const DAY = 86_400_000;
 export type TreasuryDebit = { atSec: number; tinybar: bigint };
 
 /**
- * Proposer limits seen from the public side. The treasury cap is spent the way the proposer counts it (`proposer.ts:186`, the
- * `outstanding` sum): every treasury debit of the last 24 h on the mirror node (swap value plus the
- * fees of executing it), plus the value of every proposal it still holds - published, executed, failed-swap and rejected -
- * through the second expiry + 60 s (`reservationHeld`, the one rule all three share); each agent reserves a final yes over the same span. So an executed swap counts twice for a while
- * (its hold and its debit), exactly as the proposer counts it, and a failed or rejected one counts until its hold ends.
+ * Proposer limits seen from the public side. The treasury cap is spent as every treasury debit of the last 24 h on the mirror
+ * node (swap value plus the fees of executing it), plus the value of every proposed schedule held by `reservationHeld` - the one
+ * rule the proposer (`proposer.ts:186`, the `outstanding` sum) and the agents (`FileOutstanding`) share - whatever the schedule's
+ * display state (`expired`, `rejected`, `swapFailed`, `executed` or open). The panel never asks which states the others still
+ * hold: the proposer drops a schedule it marks `expired` (at expiry + 30..60 s) and an agent holds only a final yes until
+ * expiry + 60 s, so holding every proposed schedule through that same second is never less than either and can only overstate.
+ * An executed swap counts twice for a while (its hold and its debit), exactly as the proposer counts it.
  * An executed schedule also stays counted past its hold while the debit list has not reached its execution second, and a
  * schedule of unknown expiry that is not final stays counted: a lagging or failed read can only overstate the spend.
  * The next slot walks the releases in time order (a hold the second after expiry + 60 s, a debit the second after it leaves the 24 h window) until
@@ -138,11 +143,11 @@ export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number
   let held = 0n;
   for (const item of day) {
     const awaitingDebit = item.executedAtSec !== undefined && item.executedAtSec > latestDebitSec;
-    const holding = item.committed && (item.holdUntilSec === undefined || nowSec <= item.holdUntilSec);
+    const holding = item.committed && (item.expirationSec === undefined || reservationHeld(BigInt(item.expirationSec), BigInt(nowSec)));
     if (!awaitingDebit && !holding) continue;
     held += item.amountTinybar;
     // Only a hold with a known end and no debit still due releases on its own; the rest stay for the fallback below.
-    if (!awaitingDebit && item.holdUntilSec !== undefined) releases.push({ atMs: (item.holdUntilSec + 1) * 1000, tinybar: item.amountTinybar });
+    if (!awaitingDebit && item.expirationSec !== undefined) releases.push({ atMs: (item.expirationSec + RESERVATION_GRACE_SEC + 1) * 1000, tinybar: item.amountTinybar });
   }
   const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + held;
   const frees: number[] = [];

@@ -111,6 +111,12 @@ describe("RoomIndexer verdicts", () => {
     w.clock.value = HOLD_OVER - 1; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
     w.clock.value = HOLD_OVER; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
   });
+  it("holds an expired pitch's amount by the shared reservation rule, not by its display state: counted at expiry + 60 s, gone at + 61", async () => {
+    const w = await proposedWorld(); const E = SEC + 300;
+    w.clock.value = (E + 11) * 1000; await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("expired");
+    w.clock.value = (E + 60) * 1000; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = (E + 61) * 1000; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
+  });
   it("keeps polling a rejecting pitch and settles it as rejected once the schedule is deleted", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
     w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick();
