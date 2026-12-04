@@ -59,8 +59,13 @@ describe("browser visitor", () => {
     it("retries by itself with the same key while the server is still settling, telling the page each time", async () => {
       answers = [settling(), settling()]; let told = 0; const pauses: number[] = [];
       const visitor = await createAccount(() => undefined, { onSettling: () => { told += 1; }, sleep: async (ms) => { pauses.push(ms); } });
-      expect(posted).toHaveLength(3); expect(new Set(posted.map((item) => item.publicKey)).size).toBe(1); expect(told).toBe(2); expect(pauses.every((ms) => ms > 0)).toBe(true);
+      expect(posted).toHaveLength(3); expect(new Set(posted.map((item) => item.publicKey)).size).toBe(1); expect(told).toBe(2); expect(pauses).toEqual([15_000, 15_000]);
       expect(visitor.accountId).toBe("0.0.5001");
+    });
+    it("gives up after 20 settling retries instead of waiting forever", async () => {
+      answers = Array.from({ length: 25 }, () => settling()); const pauses: number[] = [];
+      await expect(createAccount(() => undefined, { sleep: async (ms) => { pauses.push(ms); } })).rejects.toThrow(/settling/);
+      expect(pauses).toHaveLength(20);
     });
     it("does not retry by itself on any other refusal", async () => {
       answers = [reply(429, { error: "IP account limit" })];

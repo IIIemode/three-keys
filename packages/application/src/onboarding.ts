@@ -35,11 +35,15 @@ export class Onboarding {
     if (this.deps.challenges.used(input.challengeId)) throw new ServiceError("challenge already used", 400);
     this.deps.challenges.markUsed(input.challengeId, input.expiresAt);
     // 6. Per-client quota. An unreadable store is 503 (thrown by the adapter), an absent one is empty.
+    // A key with an open attempt skips the early quota checks: that attempt already counts against them, and its retry must reach the
+    // settlement by transaction id inside the queue instead of a 429 for the account it may already have paid for.
     const ip = ipLimitKey(input.ip, this.deps.exemptProxies);
+    const retryOfOpenAttempt = (await this.deps.visitors.attemptFor(input.publicKey)) !== null;
     const ipCounts = await this.deps.ips.read();
-    if (this.ipLimited(ip, ipCounts, now)) throw new ServiceError("IP account limit", 429);
-    // 7. Global quotas: the larger of mirror truth and our own attempt journal, plus creations already in flight.
-    if (await this.globalLimited(ipCounts, now, this.pending)) throw new ServiceError("account limit", 429);
+    if (!retryOfOpenAttempt && this.ipLimited(ip, ipCounts, now)) throw new ServiceError("IP account limit", 429);
+    // 7. Global quotas: the larger of mirror truth and our own attempt journal, plus requests still waiting in the queue (the one being
+    // created is already in the journal; the authoritative recheck runs inside the queue).
+    if (!retryOfOpenAttempt && await this.globalLimited(ipCounts, now, Math.max(0, this.pending - 1))) throw new ServiceError("account limit", 429);
     // 8. A bounded serialized queue: check and reservation of a place happen without an await in between.
     if (this.pending >= QUEUE) throw new ServiceError("creation queue full", 429);
     this.pending += 1;

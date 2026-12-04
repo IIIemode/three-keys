@@ -123,6 +123,24 @@ describe("Onboarding order of checks", () => {
     const h = harness({ countsFail: true });
     expect(await rejection(h.onboarding.create(h.input()))).toMatchObject({ status: 503, message: "account limits not loaded yet" }); expect(h.created).toEqual([]);
   });
+  it("9m. lets the retry of a lost-receipt attempt reach its settlement at the per-IP limit instead of a 429", async () => {
+    const h = harness({ receipt: "lost", perIp: 1 }); const key = publicKeys[2]!;
+    await rejection(h.onboarding.create(h.input({ publicKey: key }))); expect(h.created).toEqual([key]);
+    h.mode.receipt = "ok";
+    expect(await h.onboarding.create(h.input({ publicKey: key }))).toEqual({ accountId: "0.0.5001" });
+    expect(h.created).toEqual([key]); expect(h.sentTransactions).toHaveLength(1);
+  });
+  it("7e. does not count the creation in progress twice: it is already in the journal", async () => {
+    const h = harness({ perHour: 2, hold: true });
+    const one = h.onboarding.create(h.input({ ip: "198.51.100.1" }));
+    while (h.gates.length < 1) await new Promise((resolve) => setTimeout(resolve, 1));
+    const two = h.onboarding.create(h.input({ ip: "198.51.100.2" }));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    h.gates.splice(0).forEach((open) => open()); await one;
+    while (h.gates.length < 1) await new Promise((resolve) => setTimeout(resolve, 1));
+    h.gates.splice(0).forEach((open) => open());
+    expect(await two).toEqual({ accountId: "0.0.5002" });
+  });
   it("7d. counts creations still in flight against the global limit", async () => {
     const h = harness({ perHour: 2, hold: true });
     const one = h.onboarding.create(h.input({ ip: "198.51.100.1" })); const two = h.onboarding.create(h.input({ ip: "198.51.100.2" }));
