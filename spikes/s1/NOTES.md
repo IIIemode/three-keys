@@ -4,7 +4,7 @@
 
 Testnet, run on 03.12.2026. Scripts: `setup.mjs` (keys, treasury, associations), `run.mjs` (schedules), `retry.mjs` (retry semantics), `lib.mjs` (shared helpers). Raw output: `run-log.json`, `retry-log.json`; public IDs: `state.json` (no keys).
 
-Run from `spikes/`: `node --env-file=<operator env file> s1/setup.mjs` (then `run.mjs`, `retry.mjs`). Agent keys live in key files outside the repo (private key hex, mode 600); only public keys are printed.
+Run from `spikes/`: `SPIKE_ARM_SIGNING=1 node --env-file=<operator env file> s1/setup.mjs` (without the flag `lib.mjs` refuses to load agent keys) (then `run.mjs`, `retry.mjs`). Agent keys live in key files outside the repo (private key hex, mode 600); only public keys are printed.
 
 ## IDs
 
