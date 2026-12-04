@@ -118,7 +118,7 @@ export type TreasuryDebit = { atSec: number; tinybar: bigint };
 export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, debits: readonly TreasuryDebit[]): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);
   const hour = day.filter((item) => item.atMs > nowMs - HOUR);
-  const window = debits.filter((debit) => debit.atSec * 1000 > nowMs - DAY).sort((a, b) => a.atSec - b.atSec);
+  const window = debits.filter((debit) => debit.atSec >= Math.floor(nowMs / 1000) - DAY / 1000).sort((a, b) => a.atSec - b.atSec);
   const open = day.filter((item) => item.committed && !item.executed).reduce((sum, item) => sum + item.amountTinybar, 0n);
   const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + open;
   const frees: number[] = [];

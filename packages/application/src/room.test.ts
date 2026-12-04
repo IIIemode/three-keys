@@ -125,6 +125,15 @@ describe("RoomIndexer verdicts", () => {
     await indexer.tick();
     expect(asked).toEqual(["0.0.999"]); expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("1581000000");
   });
+  it("keeps reading topics when the debit scan fails, and counts an executed swap once next to its own debit", async () => {
+    const w = await proposedWorld(); let fail = true;
+    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => "SUCCESS" }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => { if (fail) throw new Error("mirror 503"); return [{ atSec: NOW / 1000 - 30, tinybar: 120_000_000n }]; }, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` }));
+    await indexer.tick(); expect(indexer.polledAt()).toBe(NOW);
+    fail = false; w.clock.value = NOW + 31_000; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("120000000");
+  });
   it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
     const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];
     w.schedules.set("0.0.900", schedule({ signaturePublicKeyPrefixes: [claude.hederaPubkey.slice(0, 12), "aabbccddeeff", "0.0.60"] }));

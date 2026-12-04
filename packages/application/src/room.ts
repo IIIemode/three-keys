@@ -44,6 +44,7 @@ export class RoomIndexer {
   private verdicts = new Map<string, RoomVerdict[]>();
   private lastPollAt: number | null = null;
   private debits: TreasuryDebit[] = [];
+  private debitsReadAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly deps: {
     mirror: MirrorPort; outcomes: ScheduleOutcomePort; verifier: VerdictVerifierPort; committee: () => CommitteeMember[] | null;
@@ -81,9 +82,13 @@ export class RoomIndexer {
     if (topics === null || committee === null) return;
     await this.readRequests(topics.requests); await this.readProposals(topics); await this.readVerdicts(topics.verdicts, committee);
     await this.refreshOpen(committee);
-    const treasury = this.deps.treasuryAccountId();
-    if (treasury !== null) this.debits = await this.deps.treasuryDebits(treasury, BigInt(Math.floor(this.deps.nowMs() / 1000)));
     this.lastPollAt = this.deps.nowMs();
+    // The 24 h debit scan is heavier than a topic page and changes slowly: every 30 s, and a failed read keeps the last
+    // figure without stopping the topic reader (health judges mirror freshness by lastPollAt).
+    const treasury = this.deps.treasuryAccountId();
+    if (treasury !== null && this.lastPollAt - this.debitsReadAt >= 30_000) {
+      try { this.debits = await this.deps.treasuryDebits(treasury, BigInt(Math.floor(this.lastPollAt / 1000))); this.debitsReadAt = this.lastPollAt; } catch { /* retried next tick */ }
+    }
   }
 
   /** Reads at most five pages and moves the cursor after each page, so a failure keeps earlier progress. */

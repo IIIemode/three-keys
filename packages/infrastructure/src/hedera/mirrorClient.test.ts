@@ -135,7 +135,7 @@ describe("MirrorClient", () => {
 
   it("sums only successful rolling-window debits from the treasury", async () => {
     let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ transactions: [
-      { result: "SUCCESS", consensus_timestamp: "100000.1", transfers: [{ account: "0.0.7", amount: -12 }, { account: "0.0.8", amount: 12 }] },
+      { result: "SUCCESS", consensus_timestamp: "100000.1", transfers: [{ account: "0.0.7", amount: -10 }, { account: "0.0.7", amount: -2 }, { account: "0.0.8", amount: 12 }] },
       { result: "SUCCESS", consensus_timestamp: "100000.2", transfers: [{ account: "0.0.7", amount: 9 }] },
       { result: "FAIL_INVALID", consensus_timestamp: "100000.3", transfers: [{ account: "0.0.7", amount: -100 }] },
       { result: "SUCCESS", consensus_timestamp: "13599.9", transfers: [{ account: "0.0.7", amount: -200 }] },
