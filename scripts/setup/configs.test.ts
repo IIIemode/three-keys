@@ -31,4 +31,22 @@ describe("deployment config generator", () => {
     const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: parsedAgents.map((_config, index) => key(String(index + 1))) }), topicSubmitKey: async () => proposer.proposerPublicKey, topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true, transactionById: async () => null, scheduledInnerResult: async () => null, latestTransactionTimestamp: async () => 0n, simulateContractCall: async () => ({ ok: true }) };
     for (const [index, config] of parsedAgents.entries()) expect(await agentStartup(config, { names, mirror, agentPublicKey: key(String(index + 1)), log: () => {} })).toMatchObject({ ok: true });
   });
+  it.each([
+    ["visitorSponsorAccountIds", (value: any) => { delete value.visitorSponsorAccountIds; }],
+    ["malformed visitor sponsor id", (value: any) => { value.visitorSponsorAccountIds = ["0.0.x"]; }],
+    ["maxSchedulesPerHour", (value: any) => { delete value.maxSchedulesPerHour; }],
+    ["zero maxSchedulesPerHour", (value: any) => { value.maxSchedulesPerHour = 0; }],
+  ])("proposer parseConfig refuses a config without a valid %s", async (_name, mutate) => {
+    const value = JSON.parse(await readFile(join(process.cwd(), "deploy", "proposer.json"), "utf8")); mutate(value);
+    expect(() => parseProposer(JSON.stringify(value))).toThrow(/visitorSponsorAccountIds|maxSchedulesPerHour/);
+  });
+  it("committed deploy configs equal the generator output over deploy/testnet.json and pass the runtime parsers", async () => {
+    const out = await mkdtemp(join(tmpdir(), "three-keys-configs-live-"));
+    await generateConfigs(out);
+    for (const name of ["agent-claude.json", "agent-gpt.json", "agent-gemini.json", "proposer.json"]) {
+      expect(Buffer.compare(await readFile(join(out, name)), await readFile(join(process.cwd(), "deploy", name)))).toBe(0);
+    }
+    for (const label of ["claude", "gpt", "gemini"]) expect(parseAgent(await readFile(join(process.cwd(), "deploy", `agent-${label}.json`), "utf8")).topics.heartbeats).toMatch(/^0\.0\.[0-9]+$/);
+    expect(proposerParametersValid(parseProposer(await readFile(join(process.cwd(), "deploy", "proposer.json"), "utf8")))).toBe(true);
+  });
 });

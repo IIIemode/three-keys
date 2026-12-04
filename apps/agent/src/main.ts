@@ -82,6 +82,9 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
   if (committee.topics.requests !== config.topics.requests || committee.topics.proposals !== config.topics.proposals || committee.topics.verdicts !== config.topics.verdicts) {
     deps.log("ENS topics != agent config topics"); return { ok: false, reason: "topics" };
   }
+  if (config.topics.heartbeats !== undefined && committee.topics.heartbeats !== config.topics.heartbeats) {
+    deps.log("ENS hcs-heartbeats != agent config heartbeats topic"); return { ok: false, reason: "topics" };
+  }
   const key = await deps.mirror.accountKey(config.treasuryId);
   const checked = checkCommitteeMatchesTreasury(committee.members.map((member) => member.hederaPubkey), key);
   if (!checked.ok) { deps.log("ENS committee != Hedera treasury key"); return { ok: false, reason: "committee" }; }
