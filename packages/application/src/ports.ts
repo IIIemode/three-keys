@@ -9,6 +9,7 @@ export type MirrorSchedule = {
   waitForExpiry: boolean;
   executedTimestamp: string | null;
   deleted: boolean;
+  /** Hex prefixes of the keys that signed the schedule. */
   signaturePublicKeyPrefixes: string[];
   transactionBodyBase64: string;
 };

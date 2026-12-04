@@ -72,6 +72,13 @@ describe("MirrorClient", () => {
     const hanging = async (_input: string | URL | Request, init?: RequestInit): Promise<Response> => await new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }));
     await expect(new MirrorClient("https://mirror.example", hanging as typeof fetch, { timeoutMs: 1 }).topicMessagesAfter("0.0.1", 0)).rejects.toThrow();
   });
+  it("turns the mirror's base64 signer key prefixes into hex, the form ENS committee keys use", async () => {
+    // Recorded from testnet schedule 0.0.11727810 (04.12): the mirror node sends public_key_prefix as base64.
+    const recorded = { schedule_id: "0.0.11727810", payer_account_id: "0.0.7", creator_account_id: "0.0.8", expiration_time: "101.1", consensus_timestamp: "100.0", signatures: [{ public_key_prefix: "Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m", type: "ECDSA_SECP256K1" }], transaction_body: "x" };
+    const schedule = await new MirrorClient("https://mirror.example", (async () => response(recorded)) as typeof fetch).getSchedule("0.0.11727810");
+    expect(schedule!.signaturePublicKeyPrefixes).toEqual([Buffer.from("Ak/iKxxA6pcbmc0nJ2r141/QEzEWebMPv05Hegnexa7m", "base64").toString("hex")]);
+    expect(schedule!.signaturePublicKeyPrefixes[0]).toMatch(/^02[0-9a-f]{64}$/);
+  });
   it("rejects invalid schedule ids without making a request and encodes valid ids", async () => {
     let calls = 0; const request = async () => { calls += 1; return response({}, 404); };
     const client = new MirrorClient("https://mirror.example", request as typeof fetch);

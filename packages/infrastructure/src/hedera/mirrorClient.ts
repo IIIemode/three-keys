@@ -57,7 +57,8 @@ function mirrorSchedule(value: Json): MirrorSchedule {
     waitForExpiry: value.wait_for_expiry === true,
     executedTimestamp: value.executed_timestamp ?? null,
     deleted: value.deleted === true,
-    signaturePublicKeyPrefixes: array(value.signatures, "schedule signatures").map((signature) => signature.public_key_prefix),
+    // The mirror node encodes each signer key prefix as base64; ports and ENS keys are hex.
+    signaturePublicKeyPrefixes: array(value.signatures, "schedule signatures").map((signature) => Buffer.from(String(signature.public_key_prefix ?? ""), "base64").toString("hex")),
     transactionBodyBase64: value.transaction_body,
   };
 }
