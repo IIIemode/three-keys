@@ -164,7 +164,7 @@ describe("agent startup", () => {
     });
     await deliberate.run({ pitch: { pitchId: "pitch-1234", action: { kind: "swap", to: "USDC", amountTinybar: 100n }, thesis: "thesis" }, scheduleId: body.scheduleId, envelopeBodyHash: bodyHash(body), visitorAccountId: "0.0.777" });
     expect(system).toBe(ensPersona);
-    expect(user).toContain('[{"agent":"2","vote":"no","reasons":["PEG"],"at":"1970-01-01T00:00:00.000Z"}]');
+    expect(user).toContain('[{"agent":"2","vote":"no","at":"1970-01-01T00:00:00.000Z"}]');
   });
   it("runs polling iterations single-flight", async () => {
     let runs = 0; let active = 0; let maxActive = 0;
