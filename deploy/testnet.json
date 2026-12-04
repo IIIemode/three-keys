@@ -26,7 +26,8 @@
   "topics": {
     "requests": "0.0.11719239",
     "proposals": "0.0.11719240",
-    "verdicts": "0.0.11719241"
+    "verdicts": "0.0.11719241",
+    "heartbeats": "0.0.11724506"
   },
   "hederaTxs": {
     "fee-account:claude": "0.0.11597533@1796332976.067466320",
@@ -34,7 +35,9 @@
     "fee-account:gemini": "0.0.11597533@1796332976.965107482",
     "topic:requests": "0.0.11597533@1796332979.679891964",
     "topic:proposals": "0.0.11597533@1796332983.368063694",
-    "topic:verdicts": "0.0.11597533@1796332985.102101012"
+    "topic:verdicts": "0.0.11597533@1796332985.102101012",
+    "topic:heartbeats": "0.0.11597533@1796366675.931627548",
+    "web-sponsor": "0.0.11597533@1796366687.533118756"
   },
   "ens": {
     "chain": "sepolia",
@@ -122,6 +125,10 @@
       {
         "step": "revoke last-verdict from the spike agent",
         "hash": "0x18d6d4e5eabf049ff5783c0f6d00d44f002b49154e502c369c9ae680445325f5"
+      },
+      {
+        "step": "records threekeys.eth: hcs-heartbeats",
+        "hash": "0x141d55d8b63a1cae519b142c5d35b413a371b8a25f481b47c680fd7db1ebf660"
       }
     ],
     "parentExpiry": 1801504044,
@@ -131,5 +138,6 @@
       "positiveWrites": 3,
       "startupGate": "ok"
     }
-  }
+  },
+  "webSponsor": "0.0.11724508"
 }
