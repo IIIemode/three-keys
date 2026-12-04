@@ -251,8 +251,12 @@ describe("the pitch list", () => {
   it("is headed Pitches", () => { feed(executed(1)); expect(shell.feed.querySelector("h2")!.textContent).toBe("Pitches"); });
   it("pins the open pitch on top as a full card with an Open now badge, whatever the filter says", () => {
     feed([made("pitch-open0001", "deliberating", 1), ...executed(3)], { filter: "rejected" }); const first = shell.feed.querySelector<HTMLElement>(".feed-card")!;
-    expect(first.textContent).toContain("Open now"); expect(count(".feed-card")).toBe(1); expect(shell.feed.querySelector(".pinned .feed-card")).toBe(first);
+    expect(first.textContent).toContain("Open now"); expect(count(".feed-card")).toBe(1); expect(shell.feed.querySelector(".feed-card.pinned")).toBe(first);
     feed([made("pitch-open0001", "deliberating", 1), ...executed(3)], { filter: "all" }); expect(count(".feed-card")).toBe(4); expect(count(".open-now")).toBe(1);
+  });
+  it("puts the pinned open pitch in the same grid as the newest cards, first, so four cards make one row", () => {
+    feed([made("pitch-open0001", "deliberating", 1), ...executed(10)]); const grids = shell.feed.querySelectorAll(".grid.cards"); expect(grids).toHaveLength(1);
+    expect(grids[0]!.children).toHaveLength(4); expect(grids[0]!.firstElementChild!.classList.contains("pinned")).toBe(true);
   });
   it("shows the four newest as full cards, one even row, and the rest as compact rows, ten at first", () => {
     feed(executed(30)); expect(count(".feed-card")).toBe(4); expect(count(".feed-row")).toBe(10); expect(shell.feed.querySelector(".more")).not.toBeNull();
