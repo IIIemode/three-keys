@@ -40,7 +40,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
    2. Run the policy (section 5). Any veto -> `no`.
    3. Ask its LLM (thesis text quoted as untrusted evidence) for strict JSON `{vote, confidence, reasons[≤3]}`. The LLM decides only between `yes` and `no` on an already-valid action; it cannot change parameters.
    4. Publish a verdict envelope signed with its Hedera key `{pitchId, scheduleId, bodyHash, vote, reasons}` to topic `verdicts` (submit key = ThresholdKey(1, [A, B, C])); then `ScheduleSign` only if `yes`.
-   Agents do not read each other's verdicts before voting.
+   Agents do not read each other's verdicts on the pitch under vote. The LLM prompt carries the last 10 signed verdicts on other pitches (agent, vote, time and policy refusal codes only: free LLM reasons from one pitch must not steer votes on the next).
 5. **Outcome.** Two signatures -> network executes at once [verified]. **Two "no" verdicts -> proposer deletes the schedule** with its admin key (rejection in seconds, not at expiry). Otherwise expiry after 10 min. UI shows executed status from the CONTRACTCALL record, not from ScheduleSign. Agents then update ENS `last-verdict` asynchronously; ENS failures never block Hedera.
 
 ## 4. Keys, hosts and accounts (security model)

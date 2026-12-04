@@ -145,7 +145,7 @@ describe("agent startup", () => {
     const policy = { ...config, treasuryAccountId: "0.0.999", treasuryEvmAddress: `0x${"0".repeat(37)}3e6` }; // long-zero of 0.0.998
     expect((await startup({ ...agentConfig, policy, parentEnsName: "threekeys.eth", treasuryId: "0.0.998", topics }, { names, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("config");
   });
-  it("passes the ENS agent-context through composition to the LLM", async () => {
+  it("passes the ENS agent-context and the signed verdict history from the verdicts topic through composition to the LLM", async () => {
     const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
     const ensPersona = "ens persona text";
     const ensNames: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), members: (await names.readCommittee("x")).members.map((member) => member.label === "1" ? { ...member, agentContext: ensPersona } : member) }) };
@@ -153,16 +153,18 @@ describe("agent startup", () => {
     const gate = await startup(workerConfig, { names: ensNames, mirror: matching, agentPublicKey: key("1"), log: () => {} });
     if (!gate.ok) throw new Error(`unexpected startup refusal: ${gate.reason}`);
     const body = { scheduleId: "0.0.123", payerAccountId: config.treasuryAccountId, contractEvmAddress: config.routerEvmAddress, functionSelector: config.swapSelector, path: [config.whbarEvmAddress, config.tokenEvmAddress.USDC], recipientEvmAddress: config.treasuryEvmAddress, payableTinybar: 100n, maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 980n, deadlineSec: 1700n, gas: 1_000_000n, scheduleMemo: "pitch-1234", expirationSec: 1050n, waitForExpiry: false, strictDecode: true };
-    let records: { pitchId: string; scheduleId: string; status: "inflight" | "final"; vote: "yes" | "no" | null; published: boolean }[] = []; let system = "";
-    const composedMirror: MirrorPort = { ...matching, getSchedule: async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.1", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: null, deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "unused" }) };
+    let records: { pitchId: string; scheduleId: string; status: "inflight" | "final"; vote: "yes" | "no" | null; published: boolean }[] = []; let system = ""; let user = "";
+    const peerVerdict = { v: 1, agent: "2", pitchId: "pitch-old", scheduleId: "0.0.55", bodyHash: "h", vote: "no", reasons: ["PEG"], atMs: 0 };
+    const composedMirror: MirrorPort = { ...matching, latestTopicMessages: async (topic) => topic === topics.verdicts ? [{ sequenceNumber: 1, consensusTimestamp: "1.0", payerAccountId: "0.0.5", chunkTotal: 1, messageBase64: Buffer.from(JSON.stringify({ payload: peerVerdict, sig: "a".repeat(128) })).toString("base64") }] : [], getSchedule: async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.1", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: null, deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "unused" }) };
     const { deliberate } = composeAgent(workerConfig, gate, {
       mirror: () => composedMirror, decoder: () => ({ decode: () => ({ body }) }), dex: () => ({ quoteHbarToToken: async () => ({ amountInTinybar: 100n, to: "USDC", amountOut: 1_000n, fetchedAtMs: 999_500 }) }),
       market: () => ({ readPeg: async () => ({ spotAmountIn: 1_000_000n, spotAmountOut: 1_000_000n, decimalsIn: 6, decimalsOut: 6, twapTick: 0, twapToken0IsUsdc: true, fetchedAtMs: 999_500 }), readStress: async () => ({ ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: 1_000_000 }) }),
       decisions: () => ({ list: async () => records, markInflight: async (pitchId, scheduleId) => { records.push({ pitchId, scheduleId, status: "inflight", vote: null, published: false }); }, markFinal: async (pitchId, scheduleId, vote) => { records = records.map((record) => record.pitchId === pitchId && record.scheduleId === scheduleId ? { ...record, status: "final", vote, published: false } : record); }, markPublishAttempt: async () => {}, markPublished: async (pitchId, scheduleId) => { records = records.map((record) => record.pitchId === pitchId && record.scheduleId === scheduleId ? { ...record, published: true } : record); }, markAbandoned: async () => {} }),
-      outstanding: () => ({ reserve: async () => {}, ownOutstandingSignedTinybar: async () => 0n }), llm: () => ({ complete: async (input) => { system = input.system; return '{"vote":"yes","confidence":0.9,"reasons":["within policy"]}'; } }), verdicts: () => ({ publish: async () => {} }), signer: () => ({ scheduleSign: async () => ({ status: "SUCCESS" }) }), verifier: () => ({ verify: () => true }), cursor: () => ({ get: async () => 0, set: async () => {} }), clock: () => ({ nowMs: () => 1_000_000 }),
+      outstanding: () => ({ reserve: async () => {}, ownOutstandingSignedTinybar: async () => 0n }), llm: () => ({ complete: async (input) => { system = input.system; user = input.user; return '{"vote":"yes","confidence":0.9,"reasons":["within policy"]}'; } }), verdicts: () => ({ publish: async () => {} }), signer: () => ({ scheduleSign: async () => ({ status: "SUCCESS" }) }), verifier: () => ({ verify: () => true }), cursor: () => ({ get: async () => 0, set: async () => {} }), clock: () => ({ nowMs: () => 1_000_000 }),
     });
     await deliberate.run({ pitch: { pitchId: "pitch-1234", action: { kind: "swap", to: "USDC", amountTinybar: 100n }, thesis: "thesis" }, scheduleId: body.scheduleId, envelopeBodyHash: bodyHash(body), visitorAccountId: "0.0.777" });
     expect(system).toBe(ensPersona);
+    expect(user).toContain('[{"agent":"2","vote":"no","reasons":["PEG"],"at":"1970-01-01T00:00:00.000Z"}]');
   });
   it("runs polling iterations single-flight", async () => {
     let runs = 0; let active = 0; let maxActive = 0;

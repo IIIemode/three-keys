@@ -170,7 +170,7 @@ export interface HeartbeatTopicPort {
   beat(): Promise<void>;
 }
 
-/** A committee verdict read back from the verdicts topic; its signature was checked against the named agent's ENS key. */
+/** A committee verdict read back from the verdicts topic; its signature was checked against the named agent's ENS key. Reasons are refusal codes only. */
 export type RecentVerdict = { agent: string; scheduleId: string; vote: "yes" | "no"; reasons: string[]; atMs: number };
 
 export interface VerdictHistoryPort {
