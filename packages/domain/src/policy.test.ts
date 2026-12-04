@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dailyCapRemainingTinybar, evaluatePolicy, formatHbar, proposerMinOut, validatePolicyConfig } from "./policy.js";
+import { dailyCapRemainingTinybar, evaluatePolicy, formatHbar, proposerMinOut, reservationHeld, validatePolicyConfig } from "./policy.js";
 import { bodyHash } from "./scheduledBody.js";
 import { address, config, validInput } from "./policyFixture.js";
 import type { PolicyInput } from "./policy.js";
@@ -159,5 +159,12 @@ describe("prompt figures", () => {
   });
   it("formats tinybar as exact HBAR", () => {
     expect(formatHbar(150_000_000n)).toBe("1.5"); expect(formatHbar(2_000_000_000n)).toBe("20"); expect(formatHbar(1n)).toBe("0.00000001"); expect(formatHbar(0n)).toBe("0");
+  });
+});
+
+describe("reservationHeld", () => {
+  it("counts a reservation through the second expiry + 60 s and not after: one rule for the proposer, the agents and the limit panel", () => {
+    expect(reservationHeld(1_000n, 1_060n)).toBe(true);
+    expect(reservationHeld(1_000n, 1_061n)).toBe(false);
   });
 });

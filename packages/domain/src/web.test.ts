@@ -86,7 +86,7 @@ describe("room limits", () => {
   it("times the next slot by when treasury debits leave the 24 h window, not by schedule times", () => {
     const debits = [{ atSec: (now - 9_000_000) / 1000, tinybar: 150n }, { atSec: (now - 5_000_000) / 1000, tinybar: 300n }];
     // spent 450 of 500, min pitch 100: the 150 debit leaving frees enough
-    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, holdUntilSec: (now - 9_500_000) / 1000 + 600, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000);
+    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, holdUntilSec: (now - 9_500_000) / 1000 + 600, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000 + 1000); // the window keeps the debit through its last second
     expect(roomLimits([], now, config, [{ atSec: (now - 90_000_000) / 1000, tinybar: 450n }]).treasurySpentTodayTinybar).toBe("0");
   });
   it("counts a held schedule until its expiry + 60 s second and drops it after", () => {
@@ -94,11 +94,22 @@ describe("room limits", () => {
     expect(roomLimits(held, now + 300_999, config, []).treasurySpentTodayTinybar).toBe("200");
     expect(roomLimits(held, now + 301_000, config, []).treasurySpentTodayTinybar).toBe("0");
   });
-  it("names the hold's release, expiry + 60 s, as the next slot when it frees enough, before any debit leaves the window", () => {
+  it("names the second after the hold's last one, expiry + 60 s, as the next slot when it frees enough, before any debit leaves the window", () => {
     // spent 250 (debit, leaves the window in ~23.7 h) + 200 held = 450 of 500, min pitch 100: the hold ending in 200 s frees enough
     const held = [{ atMs: now - 300_000, amountTinybar: 200n, committed: true, holdUntilSec: now / 1000 + 200 }];
     const limits = roomLimits(held, now, config, [{ atSec: (now - 1_000_000) / 1000, tinybar: 250n }]);
-    expect(limits).toMatchObject({ treasurySpentTodayTinybar: "450", nextSlotAtMs: now + 200_000 });
+    expect(limits).toMatchObject({ treasurySpentTodayTinybar: "450", nextSlotAtMs: now + 201_000 });
+  });
+  it("names a slot at the first moment its own spend figure lets a minimum pitch in, never a moment earlier", () => {
+    const held = [{ atMs: now - 300_000, amountTinybar: 200n, committed: true, holdUntilSec: now / 1000 + 200 }];
+    const debits = [{ atSec: (now - 86_000_000) / 1000, tinybar: 200n }, { atSec: (now - 1_000_000) / 1000, tinybar: 250n }];
+    for (const [items, list] of [[held, [debits[1]!]], [[], debits], [held, debits]] as const) {
+      const slot = roomLimits(items, now, config, list).nextSlotAtMs;
+      expect(slot).not.toBeNull(); if (slot === null) continue;
+      const spentAt = (ms: number) => BigInt(roomLimits(items, ms, config, list).treasurySpentTodayTinybar);
+      expect(spentAt(slot - 1) + config.minPitchTinybar).toBeGreaterThan(config.dailyCapTinybar);
+      expect(spentAt(slot) + config.minPitchTinybar).toBeLessThanOrEqual(config.dailyCapTinybar);
+    }
   });
   it("names now + 24 h when open schedules keep the spend over the cap after every debit leaves: an executing schedule frees no earlier", () => {
     // spent 50 (debit, leaves in 1 h) + 420 open of 500, min pitch 100: with the debit gone 420 + 100 is still over the cap

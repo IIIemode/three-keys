@@ -119,11 +119,11 @@ export type TreasuryDebit = { atSec: number; tinybar: bigint };
  * Proposer limits seen from the public side. The treasury cap is spent the way the proposer counts it (`proposer.ts:186`, the
  * `outstanding` sum): every treasury debit of the last 24 h on the mirror node (swap value plus the
  * fees of executing it), plus the value of every proposal it still holds - published, executed, failed-swap and rejected -
- * until its expiry + 60 s; each agent reserves a final yes over the same span. So an executed swap counts twice for a while
+ * through the second expiry + 60 s (`reservationHeld`, the one rule all three share); each agent reserves a final yes over the same span. So an executed swap counts twice for a while
  * (its hold and its debit), exactly as the proposer counts it, and a failed or rejected one counts until its hold ends.
  * An executed schedule also stays counted past its hold while the debit list has not reached its execution second, and a
  * schedule of unknown expiry that is not final stays counted: a lagging or failed read can only overstate the spend.
- * The next slot walks the releases in time order (a hold at its expiry + 60 s, a debit when it leaves the 24 h window) until
+ * The next slot walks the releases in time order (a hold the second after expiry + 60 s, a debit the second after it leaves the 24 h window) until
  * a minimum pitch fits under the cap. When it never fits, held value with no known release keeps the cap and the slot is
  * now + 24 h, the conservative bound: an open schedule of unknown expiry that executes debits now or later, and an executed
  * one whose debit the list has not shown yet frees its value within 24 h of its execution.
@@ -134,7 +134,7 @@ export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number
   const nowSec = Math.floor(nowMs / 1000);
   const window = debits.filter((debit) => debit.atSec >= nowSec - DAY / 1000);
   const latestDebitSec = debits.reduce((latest, debit) => Math.max(latest, debit.atSec), Number.NEGATIVE_INFINITY);
-  const releases = window.map((debit) => ({ atMs: debit.atSec * 1000 + DAY, tinybar: debit.tinybar }));
+  const releases = window.map((debit) => ({ atMs: (debit.atSec + 1) * 1000 + DAY, tinybar: debit.tinybar }));
   let held = 0n;
   for (const item of day) {
     const awaitingDebit = item.executedAtSec !== undefined && item.executedAtSec > latestDebitSec;
@@ -142,7 +142,7 @@ export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number
     if (!awaitingDebit && !holding) continue;
     held += item.amountTinybar;
     // Only a hold with a known end and no debit still due releases on its own; the rest stay for the fallback below.
-    if (!awaitingDebit && item.holdUntilSec !== undefined) releases.push({ atMs: item.holdUntilSec * 1000, tinybar: item.amountTinybar });
+    if (!awaitingDebit && item.holdUntilSec !== undefined) releases.push({ atMs: (item.holdUntilSec + 1) * 1000, tinybar: item.amountTinybar });
   }
   const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + held;
   const frees: number[] = [];

@@ -1,4 +1,4 @@
-import { canonicalJson, isTerminalState, likelySkipReason, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type SkipReason, type TreasuryDebit, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
+import { RESERVATION_GRACE_SEC, canonicalJson, isTerminalState, likelySkipReason, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type SkipReason, type TreasuryDebit, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
 import type { CommitteeMember, MirrorPort, ScheduleOutcomePort, TopicMessage, VerdictVerifierPort } from "./ports.js";
 
 export type RoomPitchState = PitchRoomState;
@@ -40,7 +40,7 @@ function committedState(state: RoomPitchState): boolean {
 function capClaim(pitch: RoomPitch): { committed: boolean; holdUntilSec?: number; executedAtSec?: number } {
   const known = pitch.expirationSec !== undefined;
   const committed = committedState(pitch.state) && (known || !isTerminalState(pitch.state));
-  return { committed, ...(known ? { holdUntilSec: pitch.expirationSec! + 60 } : {}), ...(pitch.state === "executed" || pitch.state === "settling" ? executedAt(pitch.executedTimestamp) : {}) };
+  return { committed, ...(known ? { holdUntilSec: pitch.expirationSec! + RESERVATION_GRACE_SEC } : {}), ...(pitch.state === "executed" || pitch.state === "settling" ? executedAt(pitch.executedTimestamp) : {}) };
 }
 /** The execution second by string parsing: `Number("S.999999999")` rounds up to `S+1` and would keep a debited swap in the open sum. */
 function executedAt(timestamp: string | undefined): { executedAtSec?: number } {
