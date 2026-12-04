@@ -102,17 +102,20 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
   return Math.floor(nowMs / 1000) - requestAtSec > maxRequestAgeSec + 60 ? "notProposed" : "waiting";
 }
 
-export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean };
+export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; executed?: boolean };
 export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint };
 export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
 
 const HOUR = 3_600_000; const DAY = 86_400_000;
 
-/** Proposer limits seen from the public side; `committed` schedules (executed or still open) spend the treasury cap. */
-export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig): RoomLimits {
+/**
+ * Proposer limits seen from the public side. The treasury cap is spent the way the policy counts it: every treasury debit
+ * of the last 24 h on the mirror node (swap value plus the fees of executing it), plus the value of schedules still open.
+ */
+export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, treasuryOutflowLast24hTinybar: bigint): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);
   const hour = day.filter((item) => item.atMs > nowMs - HOUR);
-  const spent = day.filter((item) => item.committed).reduce((sum, item) => sum + item.amountTinybar, 0n);
+  const spent = treasuryOutflowLast24hTinybar + day.filter((item) => item.committed && !item.executed).reduce((sum, item) => sum + item.amountTinybar, 0n);
   const frees: number[] = [];
   if (hour.length >= config.maxSchedulesPerHour) frees.push(hour[hour.length - config.maxSchedulesPerHour]!.atMs + HOUR);
   if (day.length >= config.maxSchedulesPerDay) frees.push(day[day.length - config.maxSchedulesPerDay]!.atMs + DAY);

@@ -43,10 +43,11 @@ export class RoomIndexer {
   private proposed: RoomPitch[] = [];
   private verdicts = new Map<string, RoomVerdict[]>();
   private lastPollAt: number | null = null;
+  private outflow = 0n;
 
   constructor(private readonly deps: {
     mirror: MirrorPort; outcomes: ScheduleOutcomePort; verifier: VerdictVerifierPort; committee: () => CommitteeMember[] | null;
-    topics: () => { requests: string; proposals: string; verdicts: string } | null; nowMs: () => number; maxRequestAgeSec: number; limits: RoomLimitConfig;
+    topics: () => { requests: string; proposals: string; verdicts: string } | null; treasuryAccountId: () => string | null; nowMs: () => number; maxRequestAgeSec: number; limits: RoomLimitConfig;
   }) {}
 
   /** Time of the last tick that read all three topics, for the mirror health check. */
@@ -56,13 +57,13 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting" }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting", executed: pitch.executedTimestamp !== undefined }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },
       pitches: pitches.slice(-FEED).reverse(), requests: this.requests.size, uniquePayers: this.payers.size, schedules: pitches.length,
       executed: pitches.filter((pitch) => pitch.state === "executed").length, rejected: pitches.filter((pitch) => pitch.state === "rejected").length,
-      limits: roomLimits(schedules, now, this.deps.limits),
+      limits: roomLimits(schedules, now, this.deps.limits, this.outflow),
     };
   }
 
@@ -80,6 +81,8 @@ export class RoomIndexer {
     if (topics === null || committee === null) return;
     await this.readRequests(topics.requests); await this.readProposals(topics); await this.readVerdicts(topics.verdicts, committee);
     await this.refreshOpen(committee);
+    const treasury = this.deps.treasuryAccountId();
+    if (treasury !== null) this.outflow = await this.deps.mirror.treasuryOutflowLast24hTinybar(treasury, BigInt(Math.floor(this.deps.nowMs() / 1000)));
     this.lastPollAt = this.deps.nowMs();
   }
 
