@@ -22,10 +22,10 @@ The web app serves snapshots filled by fixed-pace background loops and does not 
 
 Each agent is a separate process with its own Hedera key, its own Sepolia key and an LLM from a different lab: Claude (Anthropic), GPT (OpenAI) and Gemini (Google). For every open schedule an agent:
 
-1. reads the scheduled transaction from the mirror node and decodes its body itself ([`deliberate.ts#L168`](packages/application/src/deliberate.ts#L168)); the proposer's summary is never trusted;
+1. reads the scheduled transaction from the mirror node and decodes its body itself ([`deliberate.ts#L176`](packages/application/src/deliberate.ts#L176)); the proposer's summary is never trusted;
 2. runs the deterministic policy on the decoded body: target contract, function, amounts, recipient, fees, expiry, daily spend, and the USDC peg ([`policy.ts`](packages/domain/src/policy.ts));
 3. only if the policy passes, asks its LLM for yes or no, with the visitor's thesis quoted as untrusted text; the LLM cannot change any parameter, and an empty or unparsable answer is a no;
-4. publishes its verdict with reasons to an HCS topic, and signs the schedule only on yes ([`deliberate.ts#L207`](packages/application/src/deliberate.ts#L207)).
+4. publishes its verdict with reasons to an HCS topic, and signs the schedule only on yes ([`deliberate.ts#L216`](packages/application/src/deliberate.ts#L216)).
 
 Two signatures execute the swap. Two "no" votes delete the schedule. A jailbroken or hostile proposer cannot get a signature for a body that differs from the visitor's pitch: [`e2e.test.ts#L167`](apps/agent/src/e2e.test.ts#L167) feeds a tampered body to all three agents, and none of them reaches its LLM or signs.
 
