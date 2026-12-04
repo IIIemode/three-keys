@@ -2,7 +2,7 @@
   "parentEnsName": "threekeys.eth",
   "mirrorUrl": "https://testnet.mirrornode.hedera.com",
   "ensRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
-  "ensBackupRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+  "ensBackupRpcUrl": "https://1rpc.io/sepolia",
   "ethereumPrimaryRpc": "https://ethereum-rpc.publicnode.com",
   "ethereumBackupRpc": "https://eth.drpc.org",
   "sponsorAccountId": "0.0.11724508",
