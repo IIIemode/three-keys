@@ -1,0 +1,27 @@
+[Unit]
+Description=Three Keys proposer
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=tk-proposer
+WorkingDirectory=/opt/three-keys/app
+EnvironmentFile=/etc/three-keys/proposer.env
+ExecStart=/opt/three-keys/node/bin/node --experimental-transform-types --import /opt/three-keys/app/scripts/setup/ts-resolve.mjs /opt/three-keys/app/apps/proposer/src/main.ts /opt/three-keys/app/deploy/proposer.json
+Restart=on-failure
+RestartSec=60
+MemoryMax=512M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/three-keys/proposer
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
