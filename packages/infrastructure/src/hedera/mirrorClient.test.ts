@@ -142,6 +142,7 @@ describe("MirrorClient", () => {
     ], links: { next: null } }); };
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).treasuryOutflowLast24hTinybar("0.0.7", 100000n)).resolves.toBe(12n);
     expect(seen).toContain("type=debit"); expect(seen).toContain("result=success");
+    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).treasuryDebitsLast24h("0.0.7", 100000n)).resolves.toEqual([{ atSec: 100000, tinybar: 12n }]);
   });
 
   it("finds the create receipt by transaction id and ignores scheduled children", async () => {

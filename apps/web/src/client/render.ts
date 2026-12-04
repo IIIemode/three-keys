@@ -104,7 +104,7 @@ export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null
   shell.limits.replaceChildren(el("h2", undefined, "Room limits"));
   if (limits === null) { shell.limits.append(el("p", "muted", "Loading limits…")); return; }
   const spent = BigInt(limits.treasurySpentTodayTinybar); const cap = BigInt(limits.dailyCapTinybar);
-  shell.limits.append(fact("Schedules this hour", `${limits.schedulesLastHour} / ${limits.maxSchedulesPerHour}`), fact("Schedules today", `${limits.schedulesToday} / ${limits.maxSchedulesPerDay}`), fact("Treasury cap used today", `${formatHbar(spent.toString())} / ${formatHbar(cap.toString())} HBAR`));
+  shell.limits.append(fact("Schedules this hour", `${limits.schedulesLastHour} / ${limits.maxSchedulesPerHour}`), fact("Schedules today", `${limits.schedulesToday} / ${limits.maxSchedulesPerDay}`), fact("Treasury cap used, last 24 h", `${formatHbar(spent.toString())} / ${formatHbar(cap.toString())} HBAR`));
   shell.limits.append(fact("Next slot", limits.nextSlotAtMs === null ? "open now" : `about ${clock(limits.nextSlotAtMs)}`, limits.nextSlotAtMs === null ? "yes" : "no"));
 }
 

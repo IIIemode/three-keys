@@ -1,4 +1,4 @@
-import { canonicalJson, isTerminalState, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
+import { canonicalJson, isTerminalState, parsePitch, parseVerdictEnvelope, requestState, roomLimits, tally, type PitchRoomState, type TreasuryDebit, type RoomLimitConfig, type RoomLimits, type VerdictPayload } from "@three-keys/domain";
 import type { CommitteeMember, MirrorPort, ScheduleOutcomePort, TopicMessage, VerdictVerifierPort } from "./ports.js";
 
 export type RoomPitchState = PitchRoomState;
@@ -43,11 +43,11 @@ export class RoomIndexer {
   private proposed: RoomPitch[] = [];
   private verdicts = new Map<string, RoomVerdict[]>();
   private lastPollAt: number | null = null;
-  private outflow = 0n;
+  private debits: TreasuryDebit[] = [];
 
   constructor(private readonly deps: {
     mirror: MirrorPort; outcomes: ScheduleOutcomePort; verifier: VerdictVerifierPort; committee: () => CommitteeMember[] | null;
-    topics: () => { requests: string; proposals: string; verdicts: string } | null; treasuryAccountId: () => string | null; nowMs: () => number; maxRequestAgeSec: number; limits: RoomLimitConfig;
+    topics: () => { requests: string; proposals: string; verdicts: string } | null; treasuryAccountId: () => string | null; treasuryDebits: (treasuryId: string, nowSec: bigint) => Promise<TreasuryDebit[]>; nowMs: () => number; maxRequestAgeSec: number; limits: RoomLimitConfig;
   }) {}
 
   /** Time of the last tick that read all three topics, for the mirror health check. */
@@ -63,7 +63,7 @@ export class RoomIndexer {
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },
       pitches: pitches.slice(-FEED).reverse(), requests: this.requests.size, uniquePayers: this.payers.size, schedules: pitches.length,
       executed: pitches.filter((pitch) => pitch.state === "executed").length, rejected: pitches.filter((pitch) => pitch.state === "rejected").length,
-      limits: roomLimits(schedules, now, this.deps.limits, this.outflow),
+      limits: roomLimits(schedules, now, this.deps.limits, this.debits),
     };
   }
 
@@ -82,7 +82,7 @@ export class RoomIndexer {
     await this.readRequests(topics.requests); await this.readProposals(topics); await this.readVerdicts(topics.verdicts, committee);
     await this.refreshOpen(committee);
     const treasury = this.deps.treasuryAccountId();
-    if (treasury !== null) this.outflow = await this.deps.mirror.treasuryOutflowLast24hTinybar(treasury, BigInt(Math.floor(this.deps.nowMs() / 1000)));
+    if (treasury !== null) this.debits = await this.deps.treasuryDebits(treasury, BigInt(Math.floor(this.deps.nowMs() / 1000)));
     this.lastPollAt = this.deps.nowMs();
   }
 

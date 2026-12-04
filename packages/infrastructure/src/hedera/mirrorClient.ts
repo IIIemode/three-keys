@@ -169,17 +169,24 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
   }
 
   async treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint> {
+    return (await this.treasuryDebitsLast24h(treasuryId, nowSec)).reduce((total, debit) => total + debit.tinybar, 0n);
+  }
+
+  /** Every successful treasury debit of the last 24 h with its consensus second; the policy's daily cap is their sum. */
+  async treasuryDebitsLast24h(treasuryId: string, nowSec: bigint): Promise<{ atSec: number; tinybar: bigint }[]> {
     const from = nowSec - 86_400n;
     const transactions = await this.pages(`/api/v1/transactions?account.id=${encodeURIComponent(treasuryId)}&timestamp=gte:${from}&type=debit&result=success&limit=100&order=asc`, "transactions");
-    let total = 0n;
+    const debits: { atSec: number; tinybar: bigint }[] = [];
     for (const transaction of transactions) {
       const timestamp = consensusSec(transaction.consensus_timestamp);
       if (transaction.result !== "SUCCESS" || timestamp < from) continue;
+      let tinybar = 0n;
       for (const transfer of array(transaction.transfers, "transaction transfers")) {
-        if (transfer.account === treasuryId && BigInt(transfer.amount) < 0n) total -= BigInt(transfer.amount);
+        if (transfer.account === treasuryId && BigInt(transfer.amount) < 0n) tinybar -= BigInt(transfer.amount);
       }
+      if (tinybar > 0n) debits.push({ atSec: Number(timestamp), tinybar });
     }
-    return total;
+    return debits;
   }
 
   async accountBalanceTinybar(accountId: string): Promise<bigint> {

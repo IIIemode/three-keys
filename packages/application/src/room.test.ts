@@ -25,7 +25,7 @@ function world() {
     topicMessage: async (topic: string, seq: number) => log[topic]!.find((message) => message.sequenceNumber === seq) ?? null,
     getSchedule: async (id: string) => schedules.get(id) ?? null,
   } as never);
-  const indexer = new RoomIndexer({ mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", nowMs: () => clock.value, maxRequestAgeSec: 300, limits });
+  const indexer = new RoomIndexer({ mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => [], nowMs: () => clock.value, maxRequestAgeSec: 300, limits });
   return { log, schedules, indexer, mirror, pages, clock, setInner: (value: string | null) => { inner = value; }, failNext: (topic: string, after: number) => { failPage = { topic, after }; } };
 }
 /** One request (seq 1), its proposal (seq 1) and the schedule: the common starting point. */
@@ -120,11 +120,10 @@ describe("RoomIndexer verdicts", () => {
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("deliberating");
   });
   it("reports the treasury cap spent as the mirror node's 24h treasury debits, the figure the policy uses", async () => {
-    const w = await proposedWorld(); const asked: string[] = [];
-    (w.mirror as unknown as { treasuryOutflowLast24hTinybar: (id: string) => Promise<bigint> }).treasuryOutflowLast24hTinybar = async (id) => { asked.push(id); return 1_581_000_000n; };
-    await w.indexer.tick();
-    expect(asked).toEqual(["0.0.999"]);
-    expect(BigInt(w.indexer.snapshot().limits.treasurySpentTodayTinybar)).toBeGreaterThanOrEqual(1_581_000_000n);
+    const w = world(); const asked: string[] = [];
+    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => null }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async (id) => { asked.push(id); return [{ atSec: NOW / 1000 - 60, tinybar: 1_581_000_000n }]; }, nowMs: () => NOW, maxRequestAgeSec: 300, limits });
+    await indexer.tick();
+    expect(asked).toEqual(["0.0.999"]); expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("1581000000");
   });
   it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
     const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];
@@ -191,7 +190,7 @@ describe("RoomIndexer feed and counters", () => {
     await w.indexer.tick(); expect(w.indexer.snapshot()).toMatchObject({ uniquePayers: 2, schedules: 1 });
   });
   it("reports proposer limits with the moment the next hourly slot opens", async () => {
-    const w = world(); const tight = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => null }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", nowMs: () => NOW, maxRequestAgeSec: 300, limits: { ...limits, maxSchedulesPerHour: 1 } });
+    const w = world(); const tight = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => null }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => [], nowMs: () => NOW, maxRequestAgeSec: 300, limits: { ...limits, maxSchedulesPerHour: 1 } });
     w.log.r!.push(topicMessage(1, pitchBody("pitch-aaaaaaaa"), { consensusTimestamp: ts(1800) })); w.log.p!.push(topicMessage(1, proposalBody("pitch-aaaaaaaa", "0.0.900", 1), { consensusTimestamp: ts(1800) })); w.schedules.set("0.0.900", schedule({ deleted: true }));
     await tight.tick();
     expect(tight.snapshot().limits).toMatchObject({ schedulesLastHour: 1, maxSchedulesPerHour: 1, schedulesToday: 1, nextSlotAtMs: (SEC - 1800) * 1000 + 3_600_000 });

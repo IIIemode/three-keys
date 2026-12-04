@@ -108,20 +108,26 @@ export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: numbe
 
 const HOUR = 3_600_000; const DAY = 86_400_000;
 
+export type TreasuryDebit = { atSec: number; tinybar: bigint };
+
 /**
  * Proposer limits seen from the public side. The treasury cap is spent the way the policy counts it: every treasury debit
  * of the last 24 h on the mirror node (swap value plus the fees of executing it), plus the value of schedules still open.
+ * The cap frees as those debits leave the 24 h window, so the next slot is timed by debit times, not schedule times.
  */
-export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, treasuryOutflowLast24hTinybar: bigint): RoomLimits {
+export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, debits: readonly TreasuryDebit[]): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);
   const hour = day.filter((item) => item.atMs > nowMs - HOUR);
-  const spent = treasuryOutflowLast24hTinybar + day.filter((item) => item.committed && !item.executed).reduce((sum, item) => sum + item.amountTinybar, 0n);
+  const window = debits.filter((debit) => debit.atSec * 1000 > nowMs - DAY).sort((a, b) => a.atSec - b.atSec);
+  const open = day.filter((item) => item.committed && !item.executed).reduce((sum, item) => sum + item.amountTinybar, 0n);
+  const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + open;
   const frees: number[] = [];
   if (hour.length >= config.maxSchedulesPerHour) frees.push(hour[hour.length - config.maxSchedulesPerHour]!.atMs + HOUR);
   if (day.length >= config.maxSchedulesPerDay) frees.push(day[day.length - config.maxSchedulesPerDay]!.atMs + DAY);
   if (spent + config.minPitchTinybar > config.dailyCapTinybar) {
     let left = spent; let at: number | null = null;
-    for (const item of day) { if (!item.committed) continue; left -= item.amountTinybar; at = item.atMs + DAY; if (left + config.minPitchTinybar <= config.dailyCapTinybar) break; }
+    // Open schedules free nothing until they settle, so only debits leaving the window count down.
+    for (const debit of window) { left -= debit.tinybar; at = debit.atSec * 1000 + DAY; if (left + config.minPitchTinybar <= config.dailyCapTinybar) break; }
     frees.push(at ?? nowMs + DAY);
   }
   return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees) };
