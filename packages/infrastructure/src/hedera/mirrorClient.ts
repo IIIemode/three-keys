@@ -389,16 +389,23 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     return transactions.filter((transaction) => transaction.name === "CRYPTOCREATEACCOUNT" && transaction.result === "SUCCESS" && typeof transaction.transaction_id === "string" && transaction.transaction_id.startsWith(`${sponsorAccountId}-`)).length;
   }
 
+  /**
+   * Dry-runs a contract call. The mirror wants `value` as a JSON number (since 04.12.2026 it rejects a string with 400 "Bad Request").
+   * Only a Hedera status code (CONTRACT_REVERT_EXECUTED and the like) is a failed simulation; any other 400 is a request the mirror
+   * could not read and throws, so a client bug never turns every pitch into a "simulation revert".
+   */
   async simulateContractCall(input: { from: string; to: string; valueTinybar: bigint; data: string }): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (input.valueTinybar < 0n || input.valueTinybar > BigInt(Number.MAX_SAFE_INTEGER)) throw new MirrorError("simulation value is out of the JSON number range");
     const response = await this.request(url(this.base, "/api/v1/contracts/call"), {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ from: input.from, to: input.to, value: input.valueTinybar.toString(), data: input.data, block: "latest" }), signal: AbortSignal.timeout(this.timeoutMs),
+      body: JSON.stringify({ from: input.from, to: input.to, value: Number(input.valueTinybar), data: input.data, block: "latest" }), signal: AbortSignal.timeout(this.timeoutMs),
     });
     const body = await readBody(response);
     if (response.status === 400) {
       const messages = body._status?.messages;
-      const reason = Array.isArray(messages) && typeof messages[0]?.message === "string" ? messages[0].message : "contract revert";
-      return { ok: false, reason };
+      const message = Array.isArray(messages) && typeof messages[0]?.message === "string" ? messages[0].message : "";
+      if (/^[A-Z][A-Z0-9_]+$/.test(message)) return { ok: false, reason: message };
+      throw new MirrorError(`mirror 400: simulation request rejected (${message || "no status"})`);
     }
     if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return { ok: true };
