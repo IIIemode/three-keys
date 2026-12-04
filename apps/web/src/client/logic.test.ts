@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, parseLastVerdict, payerAllowance, pitchesLeftText, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
+import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
@@ -203,5 +203,36 @@ describe("pitch list", () => {
   it("writes votes in one format: yes then no", () => {
     const v = (vote: "yes" | "no") => ({ vote }) as never;
     expect(votesText(pitch({ verdicts: [v("yes"), v("yes")] }))).toBe("2 yes \u00B7 0 no"); expect(votesText(pitch({ verdicts: [v("yes"), v("no"), v("no")] }))).toBe("1 yes \u00B7 2 no"); expect(votesText(pitch())).toBe("0 yes \u00B7 0 no");
+  });
+});
+
+describe("the pitch panel's note", () => {
+  const base = { pitchId: "pitch-aaaaaaaa", found: false, answered: true, roomAsOf: 1, submitted: null, nowMs: 1_000_000 };
+  const notFound = "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
+  it("says loading, not not-found, until the pitch has an answer and the server's room snapshot has been polled", () => {
+    expect(pitchNote({ ...base, answered: false })).toBe("Loading this pitch…");
+    expect(pitchNote({ ...base, roomAsOf: null })).toBe("Loading this pitch…");
+    expect(pitchNote({ ...base, roomAsOf: 0 })).toBe("Loading this pitch…");
+    expect(pitchNote(base)).toBe(notFound);
+  });
+  it("waits for the mirror node on a pitch this browser sent in the last 90 s, and has no note for a found pitch or no pitch", () => {
+    const submitted = { pitchId: "pitch-aaaaaaaa", sequence: 7, at: 1_000_000 - 89_000 };
+    expect(pitchNote({ ...base, answered: false, submitted })).toBe("Submitted as HCS sequence 7. Waiting for the mirror node to show it…");
+    expect(pitchNote({ ...base, submitted: { ...submitted, at: 1_000_000 - 90_000 } })).toBe(notFound);
+    expect(pitchNote({ ...base, found: true })).toBeUndefined(); expect(pitchNote({ ...base, pitchId: null })).toBeUndefined();
+  });
+});
+
+describe("the pitch panel's title", () => {
+  const base = { pitchId: "pitch-aaaaaaaa", payer: "0.0.7", visitorAccountId: "0.0.7", submitted: null };
+  it("says Your pitch only when the pitch's payer is the account stored in this browser", () => {
+    expect(pitchTitle(base)).toBe("Your pitch");
+    expect(pitchTitle({ ...base, payer: "0.0.8" })).toBe("Pitch");
+    expect(pitchTitle({ ...base, visitorAccountId: null })).toBe("Pitch");
+  });
+  it("claims a pitch not shown yet only when this browser just sent it", () => {
+    expect(pitchTitle({ ...base, payer: null })).toBe("Pitch");
+    expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-aaaaaaaa", sequence: 1, at: 1 } })).toBe("Your pitch");
+    expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-bbbbbbbb", sequence: 1, at: 1 } })).toBe("Pitch");
   });
 });

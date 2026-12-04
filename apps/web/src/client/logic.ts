@@ -161,6 +161,30 @@ export function payerAllowance(pitches: readonly RoomPitch[], payer: string, now
   return { used: times.length, left, nextAtMs: left === 0 ? times[times.length - max]! + DAY_MS : null };
 }
 
+export type SubmittedPitch = { pitchId: string; sequence: number; at: number };
+
+/**
+ * The pitch panel's title. "Your pitch" only for a pitch whose payer is the account stored in this browser, or one this browser
+ * has just sent that the mirror node does not show yet; a shared `?pitch=` link to anyone else's pitch reads "Pitch".
+ */
+export function pitchTitle(input: { pitchId: string | null; payer: string | null; visitorAccountId: string | null; submitted: SubmittedPitch | null }): string {
+  if (input.visitorAccountId === null) return "Pitch";
+  const mine = input.payer !== null ? input.payer === input.visitorAccountId : input.pitchId !== null && input.submitted?.pitchId === input.pitchId;
+  return mine ? "Your pitch" : "Pitch";
+}
+
+/**
+ * The line in the pitch panel while the opened pitch is not on the page. A pitch this browser sent in the last 90 s waits for the
+ * mirror node; otherwise "not found" needs both an answer for this pitch and a room snapshot the server has polled at least once,
+ * and until then the panel says it is loading, so a reload of `?pitch=<id>` never flashes "not found".
+ */
+export function pitchNote(input: { pitchId: string | null; found: boolean; answered: boolean; roomAsOf: number | null; submitted: SubmittedPitch | null; nowMs: number }): string | undefined {
+  if (input.pitchId === null || input.found) return undefined;
+  if (input.submitted?.pitchId === input.pitchId && input.nowMs - input.submitted.at < 90_000) return `Submitted as HCS sequence ${input.submitted.sequence}. Waiting for the mirror node to show it…`;
+  if (!input.answered || input.roomAsOf === null || input.roomAsOf === 0) return "Loading this pitch…";
+  return "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
+}
+
 /** The sponsor's quotas next to account creation, from the server's own config values. */
 export function sponsorLimitsText(limits: AccountLimits): string {
   return `The sponsor creates at most ${limits.perDay} new account${limits.perDay === 1 ? "" : "s"} a day for everyone, ${limits.perHour} an hour, and ${limits.perAddressPerDay} a day per network address.`;

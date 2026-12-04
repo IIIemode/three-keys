@@ -131,6 +131,14 @@ describe("the feed", () => {
   it("invites the first pitch when nothing was proposed", () => { renderFeed(shell.feed, [], null, () => undefined); expect(shell.feed.textContent).toContain("Be the first"); });
 });
 
+describe("the pitch panel title", () => {
+  it("prints the title it is given and falls back to the neutral Pitch", () => {
+    renderPitch(shell.discussion, pitch(), context({ title: "Your pitch" })); expect(shell.discussion.querySelector("h2")!.textContent).toBe("Your pitch");
+    renderPitch(shell.discussion, pitch(), context()); expect(shell.discussion.querySelector("h2")!.textContent).toBe("Pitch");
+    renderPitch(shell.discussion, null, context(), "Loading this pitch…"); expect(shell.discussion.querySelector("h2")!.textContent).toBe("Pitch");
+  });
+});
+
 describe("the account bar", () => {
   it("offers account creation, then shows the account with its HashScan link and the honest key note", () => {
     renderAccount(shell, null); expect(shell.account.querySelector("button")!.textContent).toBe("Get a testnet account");

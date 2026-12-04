@@ -37,11 +37,23 @@ describe("client polling", () => {
     });
     await import("./client.js");
     const pitchNotice = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[2]!;
-    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent?.replace(/\u00A0/g, " ")).toBe("Your pitch: data stale - retrying");
+    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent?.replace(/\u00A0/g, " ")).toBe("Pitch: data stale - retrying");
     pitch = "unknown"; await vi.advanceTimersByTimeAsync(2_000); expect(pitchNotice().hidden).toBe(true);
     history.replaceState(null, "", "/");
   });
 
+  it("shows loading, not not-found, for a reloaded ?pitch= link until the server has answered for it", async () => {
+    history.replaceState(null, "", "/?pitch=pitch-aaaaaaaa"); let answer: (() => void) | null = null;
+    vi.stubGlobal("fetch", (path: string) => {
+      if (path.startsWith("/api/pitch/")) return new Promise<Response>((resolve) => { answer = () => resolve(new Response(JSON.stringify({ error: "pitch not found" }), { status: 404, headers: { "content-type": "application/json" } })); });
+      return Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } }));
+    });
+    await import("./client.js");
+    const panel = (): string => (document.querySelector("section.discussion")?.textContent ?? "").replace(/\u00A0/g, " ");
+    await vi.advanceTimersByTimeAsync(50); expect(panel()).toContain("Loading this pitch…"); expect(panel()).not.toContain("not found");
+    answer!(); await vi.advanceTimersByTimeAsync(50); expect(panel()).toContain("This pitch was not found.");
+    history.replaceState(null, "", "/");
+  });
   it("marks a poll whose request hangs as stale once its data is older than three intervals", async () => {
     let roomHangs = false;
     vi.stubGlobal("fetch", (path: string) => path === "/api/room" && roomHangs ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } })));

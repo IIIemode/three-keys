@@ -142,7 +142,8 @@ export function renderCounters(shell: Shell, stats: StatsView | null): void {
   shell.counters.append(fact("Accounts created", stats.accounts === null ? "n/a" : String(stats.accounts)), fact("Unique pitchers", String(stats.uniquePayers)), fact("Pitches proposed", String(stats.pitches)), fact("Executed", String(stats.executed)), fact("Rejected", String(stats.rejected)));
 }
 
-export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void; room?: RoomSnapshot | null };
+/** `title` comes from `pitchTitle`; without one the panel uses the neutral "Pitch". */
+export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void; room?: RoomSnapshot | null; title?: string };
 
 function verdictCard(slot: ReturnType<typeof verdictSlots>[number], topic: string | undefined): HTMLElement {
   const card = el("article", `card verdict ${slot.verdict === null ? "pending" : slot.verdict.vote}`);
@@ -164,9 +165,10 @@ function meter(signatures: number): HTMLElement {
 /** The discussion and outcome panel: waiting -> deliberating -> a final state, for the pitch in the address bar. */
 export function renderPitch(panel: HTMLElement, pitch: RoomPitch | null, context: PitchContext, note?: string): void {
   panel.replaceChildren();
-  if (pitch === null) { if (note !== undefined) panel.append(el("h2", undefined, "Your pitch"), el("p", "muted", note)); return; }
+  const title = context.title ?? "Pitch";
+  if (pitch === null) { if (note !== undefined) panel.append(el("h2", undefined, title), el("p", "muted", note)); return; }
   const final = isFinal(pitch.state);
-  panel.append(el("h2", undefined, "Your pitch"));
+  panel.append(el("h2", undefined, title));
   const head = el("div", `headline ${pitch.state}`); head.append(el("h3", undefined, outcomeHeadline[pitch.state]), el("p", undefined, pitch.state === "notProposed" ? skipDetail(pitch, { room: context.room ?? null, range: context.committee?.pitchRange ?? null, nowMs: context.nowMs }) : outcomeDetail[pitch.state])); panel.append(head);
   const quote = el("blockquote", "thesis"); quote.append(el("p", "thesis-meta", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target} · from ${pitch.payer}`), el("p", undefined, pitch.thesis)); panel.append(quote);
   if (pitch.proposed && context.committee?.committee !== undefined) {
