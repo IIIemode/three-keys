@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MirrorPort, NameServicePort } from "@three-keys/application";
 import type { PolicyConfig } from "@three-keys/domain";
 import type { ProposerJournal } from "@three-keys/application";
-import { initializeJournal, startup } from "./main.js";
+import { initializeJournal, startup, tickLoop } from "./main.js";
 
 const key = (digit: string) => `02${digit.repeat(64)}`;
 const address = (number: bigint) => `0x${number.toString(16).padStart(40, "0")}`;
@@ -50,5 +50,13 @@ describe("proposer startup", () => {
     m.topicMessagesAfter = async (topic) => { calls.push(topic); return topic === topics.proposals ? [{ sequenceNumber: 5, consensusTimestamp: "1.0", payerAccountId: "0.0.1", chunkTotal: 1, messageBase64: Buffer.from(JSON.stringify({ v: 1, pitchId: "pitch-1234", scheduleId: "0.0.11", bodyHash: "a".repeat(64), requestSeq: 4 })).toString("base64") }] : []; };
     m.topicHeadSequence = async () => 99;
     await initializeJournal(journal, m, config); expect(saved).toMatchObject({ requestCursor: 4, verdictCursor: 99 }); expect(calls).toEqual([topics.proposals]);
+  });
+});
+
+describe("proposer tick loop", () => {
+  it("logs a failed tick and keeps ticking instead of ending the proposer", async () => {
+    let ticks = 0; const lines: string[] = [];
+    await tickLoop(async () => { ticks += 1; if (ticks === 1) throw new Error("mirror HTTP 503"); }, async () => {}, () => ticks < 2, (line) => lines.push(line));
+    expect(ticks).toBe(2); expect(lines).toEqual(["proposer tick failed: mirror HTTP 503"]);
   });
 });

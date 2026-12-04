@@ -7,6 +7,9 @@
     "node": ">=24"
   },
   "scripts": {
+    "agent": "node --experimental-transform-types --import ./scripts/setup/ts-resolve.mjs apps/agent/src/main.ts",
+    "proposer": "node --experimental-transform-types --import ./scripts/setup/ts-resolve.mjs apps/proposer/src/main.ts",
+    "visitor": "node --experimental-transform-types --import ./scripts/setup/ts-resolve.mjs scripts/visitor.ts",
     "test": "vitest run",
     "typecheck": "tsc -b",
     "check": "pnpm typecheck && pnpm test"

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { NameServicePort, MirrorPort } from "@three-keys/application";
 import { bodyHash, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, composeAgent, keyFileIsSafe, poll, pollLoop, releaseLock, startup, takeOverStaleLock, type AgentConfig } from "./main.js";
+import { acquireLock, composeAgent, createEnsWriter, keyFileIsSafe, parseConfig, poll, pollLoop, releaseLock, startup, takeOverStaleLock, type AgentConfig } from "./main.js";
 import { FileCursor } from "@three-keys/infrastructure";
 
 const key = (n: string) => `02${n.repeat(64)}`;
@@ -51,6 +51,39 @@ describe("agent startup", () => {
   it("refuses an empty own ENS agent context", async () => {
     const empty: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), members: (await names.readCommittee("x")).members.map((member) => member.label === "1" ? { ...member, agentContext: "" } : member) }) };
     expect((await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: empty, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("context");
+  });
+  it("refuses when the configured LLM model differs from its ENS record", async () => {
+    const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
+    expect((await startup({ ...agentConfig, llm: { model: "other" }, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names, mirror: matching, agentPublicKey: key("1"), log: () => {} })).reason).toBe("config");
+  });
+  it.each([
+    ["unknown llm field", (value: any) => { value.llm.authHeaderValue = "value"; }, "authHeaderValue"],
+    ["bad authEnv", (value: any) => { value.llm.authEnv = "bad-name"; }, "authEnv"],
+    ["bad authScheme", (value: any) => { value.llm.authScheme = "Basic"; }, "authScheme"],
+    ["bad maxTokensParam", (value: any) => { value.llm.maxTokensParam = "tokens"; }, "maxTokensParam"],
+    ["unknown ens field", (value: any) => { value.ens.extra = 1; }, "extra"],
+    ["string ENS write cap", (value: any) => { value.ens.maxWritesPerDay = "150k"; }, "maxWritesPerDay"],
+    ["non-integer ENS write cap", (value: any) => { value.ens.maxWritesPerDay = 1.5; }, "maxWritesPerDay"],
+    ["negative ENS write cap", (value: any) => { value.ens.maxWritesPerDay = -1; }, "maxWritesPerDay"],
+  ])("parseConfig refuses %s", (_name, mutate, message) => {
+    const value = { agent: "claude", dataDir: "/tmp", keyPath: "/tmp/key", sepoliaKeyPath: "/tmp/sepolia", feeAccountId: "0.0.1", treasuryId: "0.0.999", proposerAccountId: "0.0.2", proposerPublicKey: key("a"), parentEnsName: "threekeys.eth", topics, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", llm: { baseUrl: "http://unused", authEnv: "TEST_LLM_KEY", authScheme: "Bearer", model: "x", maxTokens: 8000, maxTokensParam: "max_tokens", timeoutMs: 1, llmDailyCapTotal: 1, llmDailyCapPerVisitor: 1 }, ens: {}, policy: { ...config } };
+    mutate(value);
+    expect(() => parseConfig(JSON.stringify(value, (_key, item) => typeof item === "bigint" ? item.toString() : item))).toThrow(message);
+  });
+  it("labels an RPC failure when resolving ENS at startup fails", async () => {
+    const logs: string[] = []; let resolves = 0;
+    const result = await createEnsWriter({ agent: "claude", parentEnsName: "threekeys.eth", ensRpcUrl: "http://unused" }, "key", (line) => logs.push(line), () => ({ write: async () => {}, resolve: async () => { resolves += 1; throw new Error("offline"); } }));
+    expect(result).toBeNull(); expect(resolves).toBe(1); expect(logs).toEqual(["ENS last-verdict disabled: rpc"]);
+  });
+  it("labels a malformed ENS key without logging its text", async () => {
+    const malformed = "not-a-sepolia-key"; const logs: string[] = [];
+    expect(await createEnsWriter({ agent: "claude", parentEnsName: "threekeys.eth", ensRpcUrl: "http://unused" }, malformed, (line) => logs.push(line))).toBeNull();
+    expect(logs).toEqual(["ENS last-verdict disabled: key malformed"]); expect(logs.join(" ")).not.toContain(malformed);
+  });
+  it("returns the resolved ENS writer without resolving it again", async () => {
+    let resolves = 0; const writer = { write: async () => {}, resolve: async () => { resolves += 1; } };
+    expect(await createEnsWriter({ agent: "claude", parentEnsName: "threekeys.eth", ensRpcUrl: "http://unused" }, "key", () => {}, () => writer)).toBe(writer);
+    expect(resolves).toBe(1);
   });
   it("refuses a live worker lock and takes over a dead one", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-lock-")); const lock = join(dir, "worker.lock");
@@ -103,7 +136,7 @@ describe("agent startup", () => {
     const matching: MirrorPort = { ...mirror, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }) };
     const ensPersona = "ens persona text";
     const ensNames: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), members: (await names.readCommittee("x")).members.map((member) => member.label === "1" ? { ...member, agentContext: ensPersona } : member) }) };
-    const workerConfig: AgentConfig = { ...agentConfig, dataDir: "/tmp", keyPath: "/tmp/key", feeAccountId: "0.0.10", treasuryId: "0.0.999", proposerAccountId: "0.0.1", parentEnsName: "threekeys.eth", topics, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", llm: { baseUrl: "http://unused", authHeaderName: "authorization", authHeaderValue: "unused", model: "test", maxTokens: 8000, timeoutMs: 1, llmDailyCapTotal: 1, llmDailyCapPerVisitor: 1 }, policy: config };
+    const workerConfig: AgentConfig = { ...agentConfig, dataDir: "/tmp", keyPath: "/tmp/key", sepoliaKeyPath: "/tmp/sepolia.key", feeAccountId: "0.0.10", treasuryId: "0.0.999", proposerAccountId: "0.0.1", parentEnsName: "threekeys.eth", topics, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", llm: { baseUrl: "http://unused", authEnv: "TEST_LLM_KEY", authScheme: "Bearer", model: "x", maxTokens: 8000, maxTokensParam: "max_tokens", timeoutMs: 1, llmDailyCapTotal: 1, llmDailyCapPerVisitor: 1 }, ens: {}, policy: config };
     const gate = await startup(workerConfig, { names: ensNames, mirror: matching, agentPublicKey: key("1"), log: () => {} });
     if (!gate.ok) throw new Error(`unexpected startup refusal: ${gate.reason}`);
     const body = { scheduleId: "0.0.123", payerAccountId: config.treasuryAccountId, contractEvmAddress: config.routerEvmAddress, functionSelector: config.swapSelector, path: [config.whbarEvmAddress, config.tokenEvmAddress.USDC], recipientEvmAddress: config.treasuryEvmAddress, payableTinybar: 100n, maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 980n, deadlineSec: 1700n, gas: 1_000_000n, scheduleMemo: "pitch-1234", expirationSec: 1050n, waitForExpiry: false, strictDecode: true };
@@ -122,6 +155,11 @@ describe("agent startup", () => {
     let runs = 0; let active = 0; let maxActive = 0;
     await pollLoop(async () => { runs += 1; active += 1; maxActive = Math.max(maxActive, active); await new Promise((resolve) => setTimeout(resolve, 5)); active -= 1; }, async () => {}, () => runs < 2);
     expect(runs).toBe(2); expect(maxActive).toBe(1);
+  });
+  it("logs a failed poll tick and keeps polling instead of ending the worker", async () => {
+    let runs = 0; const lines: string[] = [];
+    await pollLoop(async () => { runs += 1; if (runs === 1) throw new Error("mirror HTTP 429"); }, async () => {}, () => runs < 2, (line) => lines.push(line));
+    expect(runs).toBe(2); expect(lines).toEqual(["proposal poll failed: mirror HTTP 429"]);
   });
 });
 
