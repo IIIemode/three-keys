@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PrivateKey } from "@hiero-ledger/sdk";
 import { SdkRelayDecoder } from "@three-keys/infrastructure";
 import { buildPitch, validCompressedSecp256k1, validPow } from "@three-keys/domain";
-import { signAndRelay, solvePow } from "./visitor.js";
+import { createAccount, loadVisitor, signAndRelay, solvePow } from "./visitor.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -26,5 +26,51 @@ describe("browser visitor", () => {
     await expect(signAndRelay({ accountId: "0.0.8", privateKeyHex: key.toStringRaw() }, "0.0.7", JSON.stringify(pitch))).resolves.toEqual({ sequence: 5, transactionId: "0.0.8@1.1" });
     const decoded = new SdkRelayDecoder().decode(Uint8Array.from(Buffer.from(sent!.txBytes, "base64")));
     expect(decoded).toMatchObject({ topicId: "0.0.7", payer: "0.0.8", chunked: false, transactionId: "0.0.8@1800000040.000000000" }); expect(JSON.parse(new TextDecoder().decode(decoded.message))).toEqual(pitch);
+  });
+
+  describe("account creation keeps its key across retries", () => {
+    const BITS = 4; const storageKey = "three-keys-visitor-v1";
+    let store: Map<string, string>; let challenges: number; let posted: Array<{ publicKey: string; challengeId: string; stored: unknown }>; let answers: Array<Response | Error>;
+    const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+    const settling = () => reply(503, { error: "account creation still settling, retry in a minute" });
+    beforeEach(() => {
+      store = new Map(); challenges = 0; posted = []; answers = [];
+      vi.stubGlobal("localStorage", { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); } });
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (url === "/api/challenge") { challenges += 1; return reply(200, { id: `challenge-${challenges}`, salt: `salt-${challenges}`, bits: BITS, expiresAt: 1, mac: "mac" }); }
+        const body = JSON.parse(String(init?.body)) as { publicKey: string; challengeId: string };
+        posted.push({ ...body, stored: JSON.parse(store.get(storageKey) ?? "null") });
+        const next = answers.shift() ?? reply(200, { accountId: "0.0.5001" }); if (next instanceof Error) throw next; return next;
+      });
+    });
+    const noPause = { sleep: async () => undefined };
+
+    it("saves the new key before the account is requested", async () => {
+      await createAccount(() => undefined, noPause);
+      expect(posted[0]!.stored).toEqual({ privateKeyHex: expect.stringMatching(/^[0-9a-f]{64}$/), accountId: null });
+    });
+    it("asks again with the same public key and a new challenge after a lost answer", async () => {
+      answers = [new TypeError("network lost")];
+      await expect(createAccount(() => undefined, noPause)).rejects.toThrow("network lost");
+      const visitor = await createAccount(() => undefined, noPause);
+      expect(posted).toHaveLength(2); expect(posted[1]!.publicKey).toBe(posted[0]!.publicKey); expect(posted[1]!.challengeId).not.toBe(posted[0]!.challengeId);
+      expect(PrivateKey.fromStringECDSA(visitor.privateKeyHex).publicKey.toStringRaw()).toBe(posted[0]!.publicKey);
+    });
+    it("retries by itself with the same key while the server is still settling, telling the page each time", async () => {
+      answers = [settling(), settling()]; let told = 0; const pauses: number[] = [];
+      const visitor = await createAccount(() => undefined, { onSettling: () => { told += 1; }, sleep: async (ms) => { pauses.push(ms); } });
+      expect(posted).toHaveLength(3); expect(new Set(posted.map((item) => item.publicKey)).size).toBe(1); expect(told).toBe(2); expect(pauses.every((ms) => ms > 0)).toBe(true);
+      expect(visitor.accountId).toBe("0.0.5001");
+    });
+    it("does not retry by itself on any other refusal", async () => {
+      answers = [reply(429, { error: "IP account limit" })];
+      await expect(createAccount(() => undefined, noPause)).rejects.toThrow("IP account limit"); expect(posted).toHaveLength(1);
+    });
+    it("stores the account id on success and has no visitor before it", async () => {
+      answers = [reply(503, { error: "account lookup unavailable" })];
+      await expect(createAccount(() => undefined, noPause)).rejects.toThrow(); expect(loadVisitor()).toBeNull();
+      const visitor = await createAccount(() => undefined, noPause);
+      expect(loadVisitor()).toEqual(visitor); expect(JSON.parse(store.get(storageKey)!)).toEqual({ privateKeyHex: visitor.privateKeyHex, accountId: "0.0.5001" });
+    });
   });
 });

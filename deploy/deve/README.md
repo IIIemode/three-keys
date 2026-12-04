@@ -26,7 +26,7 @@ Caddy reaches the host through the `charforge-net` bridge gateway (`172.20.0.1`)
 ufw allow in on <bridge> from 172.20.0.0/16 to 172.20.0.1 port 8795 proto tcp
 ```
 
-`trustedProxies` is `172.20.0.0/16`: only a peer from that range may set `X-Forwarded-For`, and the rightmost hop that is not a proxy is the client address used for the per-IP limits. A client that appears as a Docker-internal address (Docker can hide IPv6 clients behind the gateway) gets no per-IP quota; the global account limits still apply.
+`trustedProxies` is `172.20.0.0/16`: only a peer from that range may set `X-Forwarded-For`, and the rightmost hop that is not a proxy is the client address used for the per-IP limits. A client that appears as a Docker-internal address (Docker can hide IPv6 clients behind the gateway) gets no per-IP quota; the global account limits still apply. The deployed name has no AAAA record, so IPv4 clients reach Caddy with their real address; an IPv6 client would be hidden behind the gateway and share only the global limits.
 
 ## Deploy
 

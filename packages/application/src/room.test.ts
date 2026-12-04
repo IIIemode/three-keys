@@ -100,6 +100,11 @@ describe("RoomIndexer verdicts", () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no"));
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejecting"); expect(w.indexer.snapshot()).toMatchObject({ rejected: 0, open: { scheduleId: "0.0.900" } });
   });
+  it("still counts a rejecting pitch's amount as treasury spend until its schedule is deleted", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejecting"); expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick(); expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
+  });
   it("keeps polling a rejecting pitch and settles it as rejected once the schedule is deleted", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
     w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick();

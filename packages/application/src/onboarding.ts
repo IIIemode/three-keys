@@ -37,14 +37,10 @@ export class Onboarding {
     // 6. Per-client quota. An unreadable store is 503 (thrown by the adapter), an absent one is empty.
     const ip = ipLimitKey(input.ip, this.deps.exemptProxies);
     const ipCounts = await this.deps.ips.read();
-    if (ip !== null && inWindow(ipCounts[ip] ?? [], DAY, now).length >= this.deps.accountsPerIpPerDay) throw new ServiceError("IP account limit", 429);
-    // 7. Global quotas: the larger of mirror truth and our own creation journal, plus creations already in flight.
-    const allLocal = ipCounts[GLOBAL_CREATIONS_KEY] ?? [];
-    const mirror = await this.deps.counts.read(now);
-    const hour = Math.max(inWindow(allLocal, HOUR, now).length, mirror.hour) + this.pending;
-    const day = Math.max(inWindow(allLocal, DAY, now).length, mirror.day) + this.pending;
-    if (hour >= this.deps.accountsPerHour || day >= this.deps.accountsPerDay) throw new ServiceError("account limit", 429);
-    // 8. A bounded serialized queue: check, count and debit happen without an await in between.
+    if (this.ipLimited(ip, ipCounts, now)) throw new ServiceError("IP account limit", 429);
+    // 7. Global quotas: the larger of mirror truth and our own attempt journal, plus creations already in flight.
+    if (await this.globalLimited(ipCounts, now, this.pending)) throw new ServiceError("account limit", 429);
+    // 8. A bounded serialized queue: check and reservation of a place happen without an await in between.
     if (this.pending >= QUEUE) throw new ServiceError("creation queue full", 429);
     this.pending += 1;
     const previous = this.chain; let release!: () => void;
@@ -59,24 +55,39 @@ export class Onboarding {
       let created: string | null;
       try { created = await this.deps.lookup.sponsoredAccountFor(input.publicKey); } catch { throw new ServiceError("account lookup unavailable", 503); }
       if (created !== null) { await this.deps.visitors.save(input.publicKey, created); return { accountId: created }; }
-      // The attempt is durable before the sponsor is called, and its age counts from here, not from when the request waited in the queue.
+      // 10. The quotas are checked again on the journal as it stands now: the checks above read it before waiting in the queue, so creations of
+      // the same client that started meanwhile are only visible here. Creations are serialized, so nothing else writes the journal until this one saved it.
+      const journal = await this.deps.ips.read();
+      // The attempt's age counts from here, not from when the request waited in the queue.
       const startedAtMs = this.deps.clock.nowMs();
+      if (this.ipLimited(ip, journal, startedAtMs)) throw new ServiceError("IP account limit", 429);
+      if (await this.globalLimited(journal, startedAtMs, 0)) throw new ServiceError("account limit", 429);
+      // The journal counts attempts, not successes, and is durable before the sponsor is called: a creation whose receipt is lost, or that is
+      // found later by its transaction id, must still count against the limits.
+      journal[GLOBAL_CREATIONS_KEY] = [...inWindow(journal[GLOBAL_CREATIONS_KEY] ?? [], DAY, startedAtMs), startedAtMs];
+      if (ip !== null) journal[ip] = [...inWindow(journal[ip] ?? [], DAY, startedAtMs), startedAtMs];
+      await this.deps.ips.save(journal);
       const transactionId = this.deps.sponsor.newTransactionId();
       await this.deps.visitors.beginAttempt({ publicKey: input.publicKey, transactionId, startedAtMs });
       const accountId = await this.deps.sponsor.createVisitor(input.publicKey, transactionId);
-      // The journal comes first: it is what protects the sponsor, and it must not depend on a client address or on the key record.
-      const fresh = await this.deps.ips.read();
-      fresh[GLOBAL_CREATIONS_KEY] = [...inWindow(fresh[GLOBAL_CREATIONS_KEY] ?? [], DAY, now), now];
-      if (ip !== null) fresh[ip] = [...inWindow(fresh[ip] ?? [], DAY, now), now];
-      await this.deps.ips.save(fresh);
       await this.deps.visitors.save(input.publicKey, accountId);
       return { accountId };
     } finally { this.pending -= 1; release(); }
   }
 
+  private ipLimited(ip: string | null, journal: Record<string, number[]>, now: number): boolean {
+    return ip !== null && inWindow(journal[ip] ?? [], DAY, now).length >= this.deps.accountsPerIpPerDay;
+  }
+
+  private async globalLimited(journal: Record<string, number[]>, now: number, inFlight: number): Promise<boolean> {
+    const allLocal = journal[GLOBAL_CREATIONS_KEY] ?? [];
+    const mirror = await this.deps.counts.read(now);
+    return Math.max(inWindow(allLocal, HOUR, now).length, mirror.hour) + inFlight >= this.deps.accountsPerHour || Math.max(inWindow(allLocal, DAY, now).length, mirror.day) + inFlight >= this.deps.accountsPerDay;
+  }
+
   /**
    * An open attempt is asked about by its own transaction id. SUCCESS returns its account; an explicit failure, or a silent mirror once the
-   * transaction can no longer execute, drops the attempt so a new one may start; a silent mirror inside the window means "still settling".
+   * transaction can no longer execute and the mirror has caught up past that moment, drops the attempt so a new one may start; a silent mirror inside the window means "still settling".
    */
   private async settleEarlierAttempt(publicKey: string): Promise<string | null> {
     const attempt = await this.deps.visitors.attemptFor(publicKey);
@@ -85,6 +96,10 @@ export class Onboarding {
     try { outcome = await this.deps.lookup.accountCreateResult(attempt.transactionId); } catch { throw new ServiceError("account lookup unavailable", 503); }
     if (outcome === null) {
       if (this.deps.clock.nowMs() - attempt.startedAtMs < ATTEMPT_WINDOW_MS) throw new ServiceError("account creation still settling, retry in a minute", 503);
+      // A silent mirror proves nothing while it lags: only a mirror that has already imported records past the window says the transaction never ran.
+      let latestSec: bigint;
+      try { latestSec = await this.deps.lookup.mirrorLatestSec(); } catch { throw new ServiceError("account lookup unavailable", 503); }
+      if (latestSec <= BigInt(Math.floor(attempt.startedAtMs / 1000)) + BigInt(ATTEMPT_WINDOW_MS / 1000)) throw new ServiceError("account creation still settling, retry in a minute", 503);
     } else if (outcome.result === "SUCCESS") {
       if (outcome.accountId === null) throw new ServiceError("account lookup unavailable", 503);
       await this.deps.visitors.save(publicKey, outcome.accountId); return outcome.accountId;

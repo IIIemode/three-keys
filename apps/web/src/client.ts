@@ -64,7 +64,7 @@ shell.thesis.addEventListener("input", () => { shell.count.textContent = `${Arra
 shell.getAccount.addEventListener("click", async () => {
   shell.getAccount.disabled = true; shell.pow.hidden = false; shell.pow.value = 0; say("Creating a key in this browser and solving a small proof of work…");
   try {
-    state.visitor = await createAccount((attempts, expected) => { shell.pow.value = Math.min(0.95, attempts / expected); say(`Solving proof of work: ${attempts.toLocaleString()} attempts (about ${expected.toLocaleString()} expected)`); });
+    state.visitor = await createAccount((attempts, expected) => { shell.pow.value = Math.min(0.95, attempts / expected); say(`Solving proof of work: ${attempts.toLocaleString()} attempts (about ${expected.toLocaleString()} expected)`); }, { onSettling: () => say("Account creation still settling - retrying") });
     renderAccount(shell, state.visitor); say("Account ready. Write your pitch.", "ok");
   } catch (cause) { say(cause instanceof Error ? cause.message : "Could not create an account", "error"); }
   finally { shell.getAccount.disabled = false; shell.pow.hidden = true; syncForm(); }

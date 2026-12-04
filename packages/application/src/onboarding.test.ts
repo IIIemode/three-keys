@@ -9,7 +9,7 @@ const BITS = 4; const NOW = 1_000_000_000_000;
 
 function harness(options: { perIp?: number; perHour?: number; perDay?: number; mirror?: { hour: number; day: number }; ipFile?: () => Promise<Record<string, number[]>>; hold?: boolean; failSaveOnce?: boolean; lookupFails?: boolean; mirrorLag?: boolean; countsFail?: boolean; receipt?: "ok" | "lost" | "failed"; txLookupFails?: boolean } = {}) {
   const created: string[] = []; const gates: Array<() => void> = []; let running = 0; let maxRunning = 0; let now = NOW; const sentTransactions: string[] = [];
-  const mode = { lag: options.mirrorLag === true, receipt: options.receipt ?? "ok", keyIndex: true };
+  const mode = { lag: options.mirrorLag === true, receipt: options.receipt ?? "ok", keyIndex: true, mirrorSec: null as bigint | null, latestFails: false, successWithoutAccount: false };
   const visitors = new Map<string, string>(); const attempts = new Map<string, CreateAttempt>(); const onMirror = new Map<string, string>(); const txOnMirror = new Map<string, { result: string; accountId: string | null }>();
   let failSave = options.failSaveOnce === true; let ips: Record<string, number[]> = {}; const usedChallenges = new Set<string>(); let authentic = true; let nextTx = 0;
   const challenges: ChallengePort = { authentic: () => authentic, used: (id) => usedChallenges.has(id), markUsed: (id) => { usedChallenges.add(id); } };
@@ -26,7 +26,9 @@ function harness(options: { perIp?: number; perHour?: number; perDay?: number; m
     },
     lookup: {
       sponsoredAccountFor: async (key) => { if (options.lookupFails) throw new Error("mirror down"); return mode.lag || !mode.keyIndex ? null : onMirror.get(key) ?? null; },
-      accountCreateResult: async (transactionId) => { if (options.txLookupFails) throw new Error("mirror down"); return mode.lag ? null : txOnMirror.get(transactionId) ?? null; },
+      accountCreateResult: async (transactionId) => { if (options.txLookupFails) throw new Error("mirror down"); if (mode.successWithoutAccount) return { result: "SUCCESS", accountId: null }; return mode.lag ? null : txOnMirror.get(transactionId) ?? null; },
+      // Unless a test pins it, the mirror is caught up: its newest record is one second past the clock.
+      mirrorLatestSec: async () => { if (mode.latestFails) throw new Error("mirror down"); return mode.mirrorSec ?? BigInt(Math.floor(now / 1000)) + 1n; },
     },
     visitors: {
       accountFor: async (key) => visitors.get(key) ?? null, save: async (key, id) => { if (failSave) { failSave = false; throw new ServiceError("web state unavailable", 503); } visitors.set(key, id); attempts.delete(key); },
@@ -140,10 +142,10 @@ describe("Onboarding order of checks", () => {
     await Promise.all(accepted);
     expect(h.maxRunning()).toBe(1);
   });
-  it("writes the key and IP files only after the sponsor returned an account", async () => {
+  it("writes the key file only after the sponsor returned an account, and the attempt journal before the sponsor is called", async () => {
     const h = harness({ hold: true }); const pending = h.onboarding.create(h.input({ publicKey: publicKeys[7]! }));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(h.visitors.size).toBe(0); expect(h.ips()).toEqual({});
+    expect(h.visitors.size).toBe(0); expect(Object.keys(h.ips()).sort()).toEqual([GLOBAL_CREATIONS_KEY, "203.0.113.9"]);
     h.gates.shift()!(); await pending;
     expect(h.visitors.get(publicKeys[7]!)).toMatch(/^0\.0\.\d+$/); expect(Object.keys(h.ips()).sort()).toEqual([GLOBAL_CREATIONS_KEY, "203.0.113.9"]);
   });
@@ -215,9 +217,52 @@ describe("Onboarding order of checks", () => {
     await rejection(h.onboarding.create(h.input({ publicKey: key })));
     expect(await rejection(h.onboarding.create(h.input({ publicKey: key })))).toMatchObject({ status: 503, message: "account lookup unavailable" }); expect(h.sentTransactions).toHaveLength(1);
   });
-  it("leaves no record when the sponsor fails", async () => {
+  it("keeps no key record when the sponsor fails, but the attempt stays in the journal", async () => {
     const h = harness(); const failing = new Onboarding({ ...(h.onboarding as unknown as { deps: ConstructorParameters<typeof Onboarding>[0] }).deps, sponsor: { newTransactionId: () => "0.0.77@1.000000001", createVisitor: async () => { throw new ServiceError("account creation failed", 503); } } });
     expect(await rejection(failing.create(h.input({ publicKey: publicKeys[8]! })))).toMatchObject({ status: 503 });
-    expect(h.visitors.size).toBe(0); expect(h.ips()).toEqual({});
+    expect(h.visitors.size).toBe(0); expect(h.ips()[GLOBAL_CREATIONS_KEY]).toHaveLength(1);
+  });
+  it("10a. counts parallel creations of one client address against its daily limit: five at once with a limit of three create exactly three", async () => {
+    const h = harness({ perIp: 3, perHour: 100, perDay: 100 });
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => h.onboarding.create(h.input({ ip: "198.51.100.7" }))));
+    expect(h.created).toHaveLength(3); expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(3);
+    const refused = results.filter((item): item is PromiseRejectedResult => item.status === "rejected");
+    expect(refused.map((item) => (item.reason as ServiceError).message)).toEqual(["IP account limit", "IP account limit"]);
+    expect(h.ips()["198.51.100.7"]).toHaveLength(3);
+  });
+  it("10b. counts a creation with an unknown outcome against the global limit while the mirror still reads zero", async () => {
+    const h = harness({ perHour: 1, receipt: "lost", mirrorLag: true, mirror: { hour: 0, day: 0 } });
+    await rejection(h.onboarding.create(h.input({ ip: "198.51.100.1" }))); expect(h.created).toHaveLength(1);
+    expect(await rejection(h.onboarding.create(h.input({ ip: "198.51.100.2" })))).toMatchObject({ status: 429, message: "account limit" }); expect(h.created).toHaveLength(1);
+  });
+  it("10c. counts a creation found later by its transaction id once, not twice", async () => {
+    const h = harness({ receipt: "lost", mirrorLag: true }); const key = publicKeys[9]!;
+    await rejection(h.onboarding.create(h.input({ publicKey: key })));
+    h.mode.lag = false; h.mode.keyIndex = false;
+    expect(await h.onboarding.create(h.input({ publicKey: key }))).toEqual({ accountId: "0.0.5001" });
+    expect(h.ips()[GLOBAL_CREATIONS_KEY]).toHaveLength(1); expect(h.ips()["203.0.113.9"]).toHaveLength(1);
+  });
+  it("9j. keeps a retry out of a second payment after the window while the mirror has not yet imported records past it, and allows it once it has", async () => {
+    const h = harness({ receipt: "lost", mirrorLag: true }); const key = publicKeys[6]!;
+    await rejection(h.onboarding.create(h.input({ publicKey: key }))); const startedSec = BigInt(NOW / 1000);
+    h.advance(ATTEMPT_WINDOW_MS); h.mode.receipt = "ok"; h.mode.mirrorSec = startedSec + 180n;
+    expect(await rejection(h.onboarding.create(h.input({ publicKey: key })))).toMatchObject({ status: 503, message: "account creation still settling, retry in a minute" });
+    expect(h.sentTransactions).toHaveLength(1);
+    h.mode.mirrorSec = startedSec + 181n;
+    expect(await h.onboarding.create(h.input({ publicKey: key }))).toEqual({ accountId: "0.0.5002" });
+    expect(h.sentTransactions).toHaveLength(2);
+  });
+  it("9k. answers 503 and pays nothing when the mirror's freshness cannot be read after the window", async () => {
+    const h = harness({ receipt: "lost", mirrorLag: true }); const key = publicKeys[7]!;
+    await rejection(h.onboarding.create(h.input({ publicKey: key }))); h.advance(ATTEMPT_WINDOW_MS); h.mode.latestFails = true;
+    expect(await rejection(h.onboarding.create(h.input({ publicKey: key })))).toMatchObject({ status: 503, message: "account lookup unavailable" }); expect(h.sentTransactions).toHaveLength(1);
+  });
+  it("9l. never writes a visitor record without an account when the mirror reports SUCCESS with no account id", async () => {
+    const h = harness({ receipt: "lost", mirrorLag: true }); const key = publicKeys[8]!;
+    await rejection(h.onboarding.create(h.input({ publicKey: key })));
+    h.mode.lag = false; h.mode.keyIndex = false; h.advance(1000);
+    h.mode.successWithoutAccount = true;
+    expect(await rejection(h.onboarding.create(h.input({ publicKey: key })))).toMatchObject({ status: 503, message: "account lookup unavailable" });
+    expect(h.visitors.has(key)).toBe(false); expect(h.sentTransactions).toHaveLength(1);
   });
 });

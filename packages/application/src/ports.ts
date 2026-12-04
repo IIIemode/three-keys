@@ -110,6 +110,8 @@ export interface SponsoredAccountLookupPort {
   sponsoredAccountFor(publicKey: string): Promise<string | null>;
   /** The consensus result of this exact transaction, or null while the mirror node has no record of it. */
   accountCreateResult(transactionId: string): Promise<AccountCreateResult | null>;
+  /** Consensus second of the newest transaction the mirror node has imported: how far its view of the network reaches. */
+  mirrorLatestSec(): Promise<bigint>;
 }
 export interface AccountCreateCounterPort { createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number>; }
 export type AccountCounts = { hour: number; day: number; total: number };
