@@ -160,6 +160,18 @@ describe("Deliberate", () => {
     const facts = { quote: f.input.quote, peg: f.input.peg, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: { ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: 1_000_000 }, treasuryBalanceTinybar: 123_456_789n, recentVerdicts: null };
     expect(prompt).toBe(deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts, delimiter));
   });
+  it("tells the LLM the peg is not applicable for a non-USDC target instead of unavailable", () => {
+    const f = fixture(); const pitch = { ...f.input.pitch, action: { ...f.input.pitch.action, to: "SAUCE" as const } };
+    const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    expect(prompt).toContain("peg: not applicable (target SAUCE);");
+  });
+  it("tells the LLM the peg is unavailable when the USDC peg read failed", () => {
+    const f = fixture();
+    const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    expect(prompt).toContain("peg: unavailable;");
+  });
   it("tells the LLM the policy limits and the rolling 24h headroom left before this pitch", async () => {
     const f = fixture(); let prompt = "";
     f.deps.mirror.treasuryOutflowLast24hTinybar = async () => 2_500n; f.reservations.push({ scheduleId: "0.0.50", payableTinybar: 1_500n, expirationSec: 2_000n });
