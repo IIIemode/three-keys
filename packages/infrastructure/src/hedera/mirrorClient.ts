@@ -224,7 +224,7 @@ export class MirrorClient implements MirrorPort {
 
   async topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]> {
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new Error("mirror topic cursor is invalid");
-    const messages = await this.pages(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gt:${afterSeq}&order=asc&limit=25`, "messages");
+    const messages = await this.pages(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gte:${afterSeq + 1}&order=asc&limit=25`, "messages");
     let previous = afterSeq;
     return messages.map((message) => {
       const parsed = topicMessage(message);

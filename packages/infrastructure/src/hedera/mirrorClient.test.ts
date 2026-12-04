@@ -30,7 +30,12 @@ describe("MirrorClient", () => {
     const client = new MirrorClient("https://mirror.example", request as typeof fetch);
     await expect(client.topicMessagesAfter("0.0.1", 6)).resolves.toMatchObject([{ sequenceNumber: 7, chunkTotal: 1 }, { sequenceNumber: 8, chunkTotal: 1 }]);
     await expect(client.topicMessage("0.0.1", 9)).resolves.toMatchObject({ sequenceNumber: 9, payerAccountId: "0.0.7" });
-    expect(seen[0]).toContain("sequencenumber=gt:6");
+    expect(seen[0]).toContain("sequencenumber=gte:7");
+  });
+  it("reads a topic from its first message with gte:1 (the live mirror answers 400 to sequencenumber=gt:0)", async () => {
+    const seen: string[] = []; const request = async (input: string | URL | Request) => { seen.push(String(input)); return response({ messages: [], links: { next: null } }); };
+    await new MirrorClient("https://mirror.example", request as typeof fetch).topicMessagesAfter("0.0.1", 0);
+    expect(seen[0]).toContain("sequencenumber=gte:1"); expect(seen[0]).not.toContain("gt:0");
   });
   it("reads a topic head in one descending-message request", async () => {
     let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ messages: [{ sequence_number: 41, consensus_timestamp: "1.0", payer_account_id: "0.0.7", message: "e30=" }] }); };
