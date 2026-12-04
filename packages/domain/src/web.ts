@@ -102,7 +102,7 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
   return Math.floor(nowMs / 1000) - requestAtSec > maxRequestAgeSec + 60 ? "notProposed" : "waiting";
 }
 
-export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; executed?: boolean };
+export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; executedAtSec?: number };
 export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint };
 export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
 
@@ -114,12 +114,15 @@ export type TreasuryDebit = { atSec: number; tinybar: bigint };
  * Proposer limits seen from the public side. The treasury cap is spent the way the policy counts it: every treasury debit
  * of the last 24 h on the mirror node (swap value plus the fees of executing it), plus the value of schedules still open.
  * The cap frees as those debits leave the 24 h window, so the next slot is timed by debit times, not schedule times.
+ * An executed schedule stays in the open sum until the debit list reaches its execution second: a debit read that lags
+ * the schedule read, or fails, can only overstate the spend, never understate it.
  */
 export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, debits: readonly TreasuryDebit[]): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);
   const hour = day.filter((item) => item.atMs > nowMs - HOUR);
   const window = debits.filter((debit) => debit.atSec >= Math.floor(nowMs / 1000) - DAY / 1000).sort((a, b) => a.atSec - b.atSec);
-  const open = day.filter((item) => item.committed && !item.executed).reduce((sum, item) => sum + item.amountTinybar, 0n);
+  const latestDebitSec = debits.reduce((latest, debit) => Math.max(latest, debit.atSec), Number.NEGATIVE_INFINITY);
+  const open = day.filter((item) => item.committed && (item.executedAtSec === undefined || item.executedAtSec > latestDebitSec)).reduce((sum, item) => sum + item.amountTinybar, 0n);
   const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + open;
   const frees: number[] = [];
   if (hour.length >= config.maxSchedulesPerHour) frees.push(hour[hour.length - config.maxSchedulesPerHour]!.atMs + HOUR);

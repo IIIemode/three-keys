@@ -57,7 +57,7 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting", executed: pitch.executedTimestamp !== undefined }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting", ...(pitch.executedTimestamp === undefined ? {} : { executedAtSec: Math.floor(Number(pitch.executedTimestamp)) }) }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },
@@ -81,8 +81,8 @@ export class RoomIndexer {
     if (topics === null || committee === null) return;
     await this.readRequests(topics.requests); await this.readProposals(topics); await this.readVerdicts(topics.verdicts, committee);
     await this.refreshOpen(committee);
-    // Read in the same tick as the schedule states, after them: an executed swap leaves the open sum only when its debit
-    // is already counted. A failed read fails the tick, so a stale figure is never stamped as fresh (health sees it).
+    // A failed read fails the tick (health sees a stale mirror); roomLimits keeps an executed swap in the open sum until
+    // this list reaches its execution second, so a lagging list overstates the spend and never understates it.
     const treasury = this.deps.treasuryAccountId();
     if (treasury !== null) this.debits = await this.deps.treasuryDebits(treasury, BigInt(Math.floor(this.deps.nowMs() / 1000)));
     this.lastPollAt = this.deps.nowMs();

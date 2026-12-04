@@ -73,13 +73,19 @@ describe("room limits", () => {
     expect(roomLimits(items, now, config, []).nextSlotAtMs).toBe(now - 5 * 4_000_000 + 86_400_000);
   });
   it("spends the cap as the policy does: mirror treasury debits (swap plus fees) plus open schedules, an executed swap counted once", () => {
-    const items = [{ atMs: now - 7_200_000, amountTinybar: 100n, committed: true, executed: true }, { atMs: now - 1000, amountTinybar: 100n, committed: true }];
+    const items = [{ atMs: now - 7_200_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 7_000_000) / 1000 }, { atMs: now - 1000, amountTinybar: 100n, committed: true }];
     expect(roomLimits(items, now, config, [{ atSec: (now - 7_000_000) / 1000, tinybar: 180n }]).treasurySpentTodayTinybar).toBe("280");
+  });
+  it("keeps an executed swap in the open sum while the debit list lags behind its execution second", () => {
+    const executed = [{ atMs: now - 60_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 30_000) / 1000 }];
+    const before = [{ atSec: (now - 3_600_000) / 1000, tinybar: 50n }];
+    expect(roomLimits(executed, now, config, before).treasurySpentTodayTinybar).toBe("150");
+    expect(roomLimits(executed, now, config, [...before, { atSec: (now - 30_000) / 1000, tinybar: 120n }]).treasurySpentTodayTinybar).toBe("170");
   });
   it("times the next slot by when treasury debits leave the 24 h window, not by schedule times", () => {
     const debits = [{ atSec: (now - 9_000_000) / 1000, tinybar: 150n }, { atSec: (now - 5_000_000) / 1000, tinybar: 300n }];
     // spent 450 of 500, min pitch 100: the 150 debit leaving frees enough
-    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, executed: true }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000);
+    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000);
     expect(roomLimits([], now, config, [{ atSec: (now - 90_000_000) / 1000, tinybar: 450n }]).treasurySpentTodayTinybar).toBe("0");
   });
   it("ignores schedules older than a day", () => {
