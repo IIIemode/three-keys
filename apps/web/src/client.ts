@@ -3,9 +3,11 @@ import { buildPitch } from "@three-keys/domain";
 import { isFinal, newPoll, pollFailed, pollIsStale, pollSucceeded, roomGate, type PollState } from "./client/logic.js";
 import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderStale, tickCountdowns } from "./client/render.js";
 import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
+import { keepGlued } from "./client/typography.js";
 import type { CommitteeView, StatsView } from "./views.js";
 
 const shell = buildShell(document.querySelector<HTMLElement>("#app")!);
+keepGlued(shell.root);
 const state: { committee: CommitteeView | null; room: RoomSnapshot | null; stats: StatsView | null; visitor: Visitor | null; pitchId: string | null; pitch: RoomPitch | null; submitting: boolean; offsetMs: number; submitted: { pitchId: string; sequence: number; at: number } | null } = {
   committee: null, room: null, stats: null, visitor: loadVisitor(), pitchId: new URL(location.href).searchParams.get("pitch"), pitch: null, submitting: false, offsetMs: 0, submitted: null,
 };

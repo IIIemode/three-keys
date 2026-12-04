@@ -20,7 +20,7 @@ describe("client polling", () => {
       return new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } });
     });
     await import("./client.js");
-    const notices = (): Array<[boolean, string]> => [...document.querySelectorAll<HTMLElement>(".notice.stale")].map((node): [boolean, string] => [node.hidden === true, node.textContent ?? ""]);
+    const notices = (): Array<[boolean, string]> => [...document.querySelectorAll<HTMLElement>(".notice.stale")].map((node): [boolean, string] => [node.hidden === true, (node.textContent ?? "").replace(/\u00A0/g, " ")]);
     await vi.advanceTimersByTimeAsync(50);
     expect(notices().every(([hidden]) => hidden)).toBe(true);
     roomUp = false; await vi.advanceTimersByTimeAsync(5_000);
@@ -37,7 +37,7 @@ describe("client polling", () => {
     });
     await import("./client.js");
     const pitchNotice = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[2]!;
-    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent).toBe("Your pitch: data stale - retrying");
+    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent?.replace(/\u00A0/g, " ")).toBe("Your pitch: data stale - retrying");
     pitch = "unknown"; await vi.advanceTimersByTimeAsync(2_000); expect(pitchNotice().hidden).toBe(true);
     history.replaceState(null, "", "/");
   });
@@ -49,13 +49,13 @@ describe("client polling", () => {
     await vi.advanceTimersByTimeAsync(50); roomHangs = true; await vi.advanceTimersByTimeAsync(5_000);
     const room = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[1]!;
     await vi.advanceTimersByTimeAsync(10_000); expect(room().hidden).toBe(true);
-    await vi.advanceTimersByTimeAsync(6_000); expect(room().hidden).toBe(false); expect(room().textContent).toContain("data stale - retrying");
+    await vi.advanceTimersByTimeAsync(6_000); expect(room().hidden).toBe(false); expect(room().textContent?.replace(/\u00A0/g, " ")).toContain("data stale - retrying");
   });
   it("marks a poll whose very first request never completes as stale after three intervals from that attempt", async () => {
     vi.stubGlobal("fetch", (path: string) => path === "/api/room" ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } })));
     await import("./client.js");
     const room = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[1]!;
     await vi.advanceTimersByTimeAsync(15_000); expect(room().hidden).toBe(true);
-    await vi.advanceTimersByTimeAsync(2_000); expect(room().hidden).toBe(false); expect(room().textContent).toContain("data stale - retrying");
+    await vi.advanceTimersByTimeAsync(2_000); expect(room().hidden).toBe(false); expect(room().textContent?.replace(/\u00A0/g, " ")).toContain("data stale - retrying");
   });
 });
