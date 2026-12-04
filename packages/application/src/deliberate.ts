@@ -61,7 +61,10 @@ export function deliberationPrompt(agent: string, config: PolicyConfig, input: D
  * A policy no is final even when mirror lag caused it. A crash after markInflight
  * is a silent no, and a crash after publish before signing is a published yes
  * without a signature. The proposer waits for mirror resolution before opening
- * another schedule.
+ * another schedule. A final yes is never retried: if its publish or scheduleSign
+ * throws, every later run for that pitch is REPLAY and the schedule may expire
+ * with one signature, because a retry would sign on stale reads (fail-closed).
+ * Only an unpublished final no is retried from the outbox.
  */
 export class Deliberate {
   private readonly sleep: (ms: number) => Promise<void>;

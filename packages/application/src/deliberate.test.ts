@@ -274,6 +274,22 @@ describe("Deliberate", () => {
     expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true, verdict: { bodyHash: bodyHash(f.body), reasons: ["READ_FAILED"] }, publishAttempts: 1, abandoned: false }]);
     expect(f.calls).not.toContain("sign");
   });
+  it("never retries a final yes whose sign failed: the next run for the pitch is REPLAY and scheduleSign ran once", async () => {
+    const f = fixture(); let signs = 0; f.deps.signer.scheduleSign = async () => { signs += 1; throw new Error("sign receipt failed"); };
+    const run = () => new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    await expect(run()).rejects.toThrow("sign receipt failed"); const calls = f.calls.length; const records = f.records();
+    await expect(run()).resolves.toMatchObject({ vote: "no", signed: false, violations: ["REPLAY"] });
+    // the replay guard answers before any read or write: the final yes stays as it was
+    expect(signs).toBe(1); expect(f.calls.slice(calls)).toEqual([]); expect(f.records()).toEqual(records);
+  });
+  it("never retries a final yes whose publish failed: the next run for the pitch is REPLAY and nothing is signed", async () => {
+    const f = fixture(); f.deps.verdicts.publish = async () => { f.calls.push("publish"); throw new Error("publish receipt failed"); };
+    const run = () => new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    await expect(run()).rejects.toThrow("publish receipt failed"); expect(f.records()[0]).toMatchObject({ status: "final", vote: "yes", published: false });
+    const calls = f.calls.length; const records = f.records();
+    await expect(run()).resolves.toMatchObject({ vote: "no", signed: false, violations: ["REPLAY"] });
+    expect(f.calls).not.toContain("sign"); expect(f.calls.slice(calls)).toEqual([]); expect(f.records()).toEqual(records);
+  });
   it("does not publish or sign an unpublished final yes on replay", async () => {
     const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: false }]);
     await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
