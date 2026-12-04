@@ -31,9 +31,9 @@ Two signatures execute the swap. Two "no" votes delete the schedule. A jailbroke
 
 ### Threat model
 
-- **Covered:** a hostile or jailbroken proposer, a prompt injection in the pitch, one misbehaving model or vendor. The policy runs in every signer before any LLM, and one "yes" never moves funds.
+- **Covered:** a hostile or jailbroken proposer, a prompt injection in the pitch, one misbehaving model. The policy runs in every signer before any LLM, and one "yes" never moves funds.
 - **Not covered: the host.** For this demo all three agents run on one server, as separate system users with separate key directories ([`deploy/deve`](deploy/deve)); root on that server holds all three keys. Production would put each key with its own operator.
-- **Trusted gateways:** Claude and Gemini are reached through the fal.ai OpenRouter gateway, GPT through the OpenAI API. A gateway can answer for its model, but only "yes" or "no" on an action the policy already allowed.
+- **Not covered: the fal.ai gateway.** Claude and Gemini are both reached through the fal.ai OpenRouter gateway (GPT through the OpenAI API), so a compromised gateway holds two of three votes, a quorum. It can still only say "yes" to an action the policy in each signer already allowed, within the caps below.
 - **Bounded loss:** testnet only; every signer's policy caps a pitch at 2 HBAR and the treasury's outflow at 20 HBAR per rolling 24 h.
 - **ENS is the authority:** an agent refuses to start when the committee in ENS differs from the treasury key on Hedera.
 
