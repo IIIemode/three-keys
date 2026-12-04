@@ -6,6 +6,11 @@ export type ParsedVerdict = { vote: "yes" | "no"; confidence: number; reasons: s
 // 64-byte secp256k1 signature in Hedera's 1024-byte HCS message limit.
 export const MAX_REASONS_JSON_BYTES = 554;
 
+/** 1-3 strings of at most 200 code points: the bound both the LLM verdict and the signed HCS envelope enforce. */
+export function reasonsWithinBounds(reasons: unknown): reasons is string[] {
+  return Array.isArray(reasons) && reasons.length >= 1 && reasons.length <= 3 && reasons.every((reason) => typeof reason === "string" && Array.from(reason).length <= 200);
+}
+
 function invalid(parseError: string): ParsedVerdict {
   return { vote: "no", confidence: 0, reasons: [], parseError };
 }
@@ -29,7 +34,7 @@ export function parseLlmVerdict(text: string): ParsedVerdict {
   if (keys.length !== 3 || !["vote", "confidence", "reasons"].every((key) => keys.includes(key))) return invalid("verdict has wrong keys");
   if (record.vote !== "yes" && record.vote !== "no") return invalid("vote must be yes or no");
   if (typeof record.confidence !== "number" || !Number.isFinite(record.confidence) || record.confidence < 0 || record.confidence > 1) return invalid("confidence must be 0..1");
-  if (!Array.isArray(record.reasons) || record.reasons.length < 1 || record.reasons.length > 3 || record.reasons.some((reason) => typeof reason !== "string" || Array.from(reason).length > 200)) return invalid("reasons must contain 1-3 short strings");
+  if (!reasonsWithinBounds(record.reasons)) return invalid("reasons must contain 1-3 short strings");
   // The signed verdict envelope must fit one HCS message (1024 bytes): bound the reasons as they are serialized
   // (JSON escaping included), in UTF-8 bytes, not characters. verdictEnvelope.ts's envelopeFits checks the total size.
   if (new TextEncoder().encode(JSON.stringify(record.reasons)).length > MAX_REASONS_JSON_BYTES) return invalid(`reasons exceed ${MAX_REASONS_JSON_BYTES} serialized UTF-8 bytes`);

@@ -11,13 +11,13 @@ const request = { sequenceNumber: 1, consensusTimestamp: "1000.0", payerAccountI
 const committee: CommitteeMember[] = ["claude", "gpt", "gemini"].map((label) => ({ name: label, label, hederaPubkey: `${label}-key`, hederaAccount: "0.0.1", vendor: "x", model: "x", agentContext: "x" }));
 function built(scheduleId = "0.0.11"): ScheduledSwapBody { return { scheduleId, payerAccountId: policy.treasuryAccountId, contractEvmAddress: policy.routerEvmAddress, functionSelector: policy.swapSelector, path: [policy.whbarEvmAddress, policy.tokenEvmAddress.USDC], recipientEvmAddress: policy.treasuryEvmAddress, payableTinybar: 100n, maxTransactionFeeTinybar: 100_000_000n, amountOutMin: 990n, deadlineSec: 1600n, gas: 300_000n, scheduleMemo: "pitch-1234", expirationSec: 1540n, waitForExpiry: false, strictDecode: true }; }
 function published(body = built()) { return { pitchId: "pitch-1234", requestSeq: 1, requestPayer: "0.0.9", amountTinybar: 100n, target: "USDC" as const, createdAtMs: 1_000_000, validStartSec: 1000n, transactionId: "0.0.8@1000.000000001", scheduleId: body.scheduleId, expirationSec: body.expirationSec, body, bodyHash: bodyHash(body), verdictsFrom: 0, state: "published" as const }; }
-function verdict(sequenceNumber: number, agent: string, vote: "yes" | "no", body = built(), sig = "a".repeat(128)): TopicMessage { return { sequenceNumber, consensusTimestamp: "1001.0", payerAccountId: "0.0.1", chunkTotal: 1, messageBase64: encoded({ payload: { v: 1, agent, pitchId: "pitch-1234", scheduleId: body.scheduleId, bodyHash: bodyHash(body), vote, reasons: [], atMs: 1 }, sig }) }; }
+function verdict(sequenceNumber: number, agent: string, vote: "yes" | "no", body = built(), sig = "a".repeat(128)): TopicMessage { return { sequenceNumber, consensusTimestamp: "1001.0", payerAccountId: "0.0.1", chunkTotal: 1, messageBase64: encoded({ payload: { v: 1, agent, pitchId: "pitch-1234", scheduleId: body.scheduleId, bodyHash: bodyHash(body), vote, reasons: ["risk"], atMs: 1 }, sig }) }; }
 function harness(initial = emptyProposerJournal(), deleteStatus = "SUCCESS", configOverride = config) {
-  let journal: ProposerJournal = initial; const calls: string[] = []; const body = built(); let nowMs = 1_000_000;
+  let journal: ProposerJournal = initial; const calls: string[] = []; const body = built(); let nowMs = 1_000_000; let failSave: ((value: ProposerJournal) => boolean) | null = null;
   let quote = { amountInTinybar: 100n, to: "USDC" as const, amountOut: 1_000n, fetchedAtMs: 1_000_000 };
   const mirror: MirrorPort = { getSchedule: async () => ({ scheduleId: body.scheduleId, payerAccountId: body.payerAccountId, creatorAccountId: "0.0.8", memo: body.scheduleMemo, expirationSec: body.expirationSec, waitForExpiry: false, executedTimestamp: null, deleted: false, signaturePublicKeyPrefixes: [], transactionBodyBase64: "x" }), listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 1_000_000_000n, accountBalanceTinybar: async () => 1_000_000_000n, accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null, topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => request, payerWasCreatedBy: async () => true, transactionById: async () => ({ result: "SUCCESS", scheduleId: body.scheduleId, consensusTimestamp: "1000.0" }), scheduledInnerResult: async () => null, latestTransactionTimestamp: async () => 1000n, simulateContractCall: async () => { calls.push("simulate"); return { ok: true }; } };
-  const proposer = new Proposer(configOverride, { mirror, dex: { quoteHbarToToken: async () => quote }, market: { readPeg: async () => ({ spotAmountIn: 1_000_000n, spotAmountOut: 1_000_000n, decimalsIn: 6, decimalsOut: 6, twapTick: 0, twapToken0IsUsdc: true, fetchedAtMs: nowMs }), readStress: async () => ({ ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: nowMs }) }, decoder: { decode: () => ({ body }) }, journal: { load: async () => journal, save: async (value) => { calls.push("save"); journal = structuredClone(value); } }, ledger: { newTransactionId: () => "0.0.8@1000.000000001", buildSwapCalldata: () => "0x00", createSwapSchedule: async () => { calls.push("create"); return { scheduleId: body.scheduleId }; }, deleteSchedule: async () => { calls.push("delete"); return { status: deleteStatus }; }, publishProposal: async () => { calls.push("publish"); } }, verifier: { verify: (key, _payload, sig) => key === "claude-key" && sig === "a".repeat(128) || key === "gpt-key" && sig === "b".repeat(128) }, committee, clock: { nowMs: () => nowMs } });
-  return { proposer, calls: () => calls, journal: () => journal, mirror, setNow: (value: number) => { nowMs = value; }, setQuote: (value: typeof quote) => { quote = value; } };
+  const proposer = new Proposer(configOverride, { mirror, dex: { quoteHbarToToken: async () => quote }, market: { readPeg: async () => ({ spotAmountIn: 1_000_000n, spotAmountOut: 1_000_000n, decimalsIn: 6, decimalsOut: 6, twapTick: 0, twapToken0IsUsdc: true, fetchedAtMs: nowMs }), readStress: async () => ({ ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: nowMs }) }, decoder: { decode: () => ({ body }) }, journal: { load: async () => structuredClone(journal), save: async (value) => { calls.push("save"); if (failSave?.(value)) throw new Error("crash before save"); journal = structuredClone(value); } }, ledger: { newTransactionId: () => "0.0.8@1000.000000001", buildSwapCalldata: () => "0x00", createSwapSchedule: async () => { calls.push("create"); return { scheduleId: body.scheduleId }; }, deleteSchedule: async () => { calls.push("delete"); return { status: deleteStatus }; }, publishProposal: async () => { calls.push("publish"); } }, verifier: { verify: (key, _payload, sig) => key === "claude-key" && sig === "a".repeat(128) || key === "gpt-key" && sig === "b".repeat(128) }, committee, clock: { nowMs: () => nowMs } });
+  return { proposer, calls: () => calls, journal: () => journal, mirror, setNow: (value: number) => { nowMs = value; }, setQuote: (value: typeof quote) => { quote = value; }, failSave: (when: ((value: ProposerJournal) => boolean) | null) => { failSave = when; } };
 }
 
 describe("Proposer", () => {
@@ -44,9 +44,25 @@ describe("Proposer", () => {
     await h.proposer.tick(); expect(h.calls()).toContain("publish"); expect(h.journal().proposals[0]!.bodyHash).toBe(bodyHash(body));
   });
   it("records the verdict topic head at publication instead of the stale journal cursor", async () => {
-    const body = built(); const h = harness({ ...emptyProposerJournal(), verdictCursor: 3, requestCursor: 1, proposals: [{ ...published(body), state: "created" as const }] });
+    const body = built(); const { verdictsFrom: _unset, ...created } = published(body);
+    const h = harness({ ...emptyProposerJournal(), verdictCursor: 3, requestCursor: 1, proposals: [{ ...created, state: "created" as const }] });
     h.mirror.topicHeadSequence = async () => 42;
     await h.proposer.tick(); expect(h.journal().proposals[0]!.verdictsFrom).toBe(42);
+  });
+  it("counts verdicts sent after a published envelope whose state save crashed: the retry keeps the first verdict cursor", async () => {
+    const body = built(); const { verdictsFrom: _unset, ...created } = published(body);
+    const h = harness({ ...emptyProposerJournal(), requestCursor: 1, proposals: [{ ...created, state: "created" as const }] });
+    const topic: TopicMessage[] = [];
+    h.mirror.topicHeadSequence = async () => topic.at(-1)?.sequenceNumber ?? 5;
+    h.mirror.topicMessagesAfter = async (_topicId, afterSeq) => topic.filter((message) => message.sequenceNumber > afterSeq);
+    h.failSave((value) => value.proposals[0]!.state === "published");
+    await expect(h.proposer.tick()).rejects.toThrow("crash before save");
+    expect(h.calls().filter((call) => call === "publish")).toHaveLength(1);
+    // The agents answer the first envelope before the proposer restarts.
+    topic.push(verdict(6, "claude", "no", body), verdict(7, "gpt", "no", body, "b".repeat(128)));
+    h.failSave(null);
+    await h.proposer.tick(); expect(h.journal().proposals[0]).toMatchObject({ state: "published", verdictsFrom: 5 });
+    await h.proposer.tick(); expect(h.calls()).toContain("delete"); expect(h.journal().proposals[0]).toMatchObject({ state: "rejected", reasons: ["yes:0", "no:2"] });
   });
   it("fails a missing creating transaction only after the mirror clock passes its recovery window", async () => {
     const record = { pitchId: "pitch-1234", requestSeq: 1, requestPayer: "0.0.9", amountTinybar: 100n, target: "USDC" as const, createdAtMs: 1_000_000, validStartSec: 1000n, transactionId: "0.0.8@1000.000000001", state: "creating" as const };

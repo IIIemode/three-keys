@@ -35,7 +35,10 @@ export type PromptFacts = Pick<Gathered, "quote" | "peg" | "executedLast24hTinyb
 
 /** The user message every committee member sends to its LLM; exported so the offline persona check runs on the same text. */
 export function deliberationPrompt(agent: string, config: PolicyConfig, input: DeliberateInput, body: ScheduledSwapBody, gathered: PromptFacts, delimiter: string = randomUUID()): string {
-  const peg = gathered.peg === null ? "unavailable" : JSON.stringify(pegCheck(gathered.peg, config.maxPegDeviationBps));
+  // The peg guard reads only for USDC: another target has no reading by design, which is not a failed read.
+  const target = input.pitch.action.to;
+  const peg = target !== "USDC" ? `not applicable (target ${target})`
+    : gathered.peg === null ? "unavailable" : JSON.stringify(pegCheck(gathered.peg, config.maxPegDeviationBps));
   const remaining = dailyCapRemainingTinybar(config.dailyCapTinybar, gathered.executedLast24hTinybar, gathered.ownOutstandingSignedTinybar);
   const history = gathered.recentVerdicts === null ? null
     : gathered.recentVerdicts.map((verdict) => ({ agent: verdict.agent === agent ? `${verdict.agent} (you)` : verdict.agent, vote: verdict.vote, at: new Date(verdict.atMs).toISOString() }));
@@ -105,7 +108,9 @@ export class Deliberate {
 
   private async publish(pitchId: string, scheduleId: string, verdictBodyHash: string, vote: "yes" | "no", reasons: string[], atMs: number): Promise<void> {
     await this.deps.decisions.markPublishAttempt(pitchId, scheduleId);
-    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: verdictBodyHash, vote, reasons: reasons.slice(0, 3), atMs });
+    // Readers drop an envelope without 1-3 reasons; only an unparsable LLM answer yields none, so it is published as "LLM".
+    const bounded = reasons.length === 0 ? ["LLM"] : reasons.slice(0, 3);
+    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: verdictBodyHash, vote, reasons: bounded, atMs });
     await this.deps.decisions.markPublished(pitchId, scheduleId);
   }
 

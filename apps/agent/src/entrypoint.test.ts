@@ -29,7 +29,7 @@ describe("production TypeScript entry points", () => {
     const result = await run(entry, []);
     expect(result.code).toBe(1); expect(result.output).toContain("usage:");
   }, SPAWN_TIMEOUT_MS + 10_000);
-  it("agent exits 1 within 10 seconds for a mode-0644 Hedera key", async () => {
+  it("agent refuses to start and exits 1 for a mode-0644 Hedera key", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-entry-")); const keyPath = join(dir, "hedera.key"); const sepoliaPath = join(dir, "sepolia.key"); const configPath = join(dir, "agent.json");
     await writeFile(keyPath, "not-a-key"); await chmod(keyPath, 0o644); await writeFile(sepoliaPath, "not-a-key"); await chmod(sepoliaPath, 0o600); await writeFile(configPath, JSON.stringify(agentConfig(keyPath, sepoliaPath)));
     const result = await run("apps/agent/src/main.ts", [configPath]);
@@ -60,7 +60,7 @@ describe("production TypeScript entry points", () => {
     const result = await run("apps/agent/src/main.ts", [configPath]);
     expect(result.code).toBe(1); expect(result.output).toContain("agent key file permissions invalid");
   }, SPAWN_TIMEOUT_MS + 10_000);
-  it("proposer exits 1 within 10 seconds without operator environment", async () => {
+  it("proposer refuses to start and exits 1 without operator environment", async () => {
     const dir = await mkdtemp(join(tmpdir(), "three-keys-entry-")); const configPath = join(dir, "proposer.json"); await writeFile(configPath, JSON.stringify(proposerConfig()));
     const result = await run("apps/proposer/src/main.ts", [configPath]);
     expect(result.code).toBe(1); expect(result.output).toContain("proposer operator environment is missing");

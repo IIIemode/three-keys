@@ -18,6 +18,10 @@ describe("parseVerdictEnvelope", () => {
   const payload = { v: 1, agent: "claude", pitchId: "pitch-1234", scheduleId: "0.0.9", bodyHash: "a".repeat(64), vote: "no", reasons: ["PEG"], atMs: 1 };
   const sig = "b".repeat(128);
   it("accepts an exact envelope", () => expect(parseVerdictEnvelope({ payload, sig })).toEqual({ payload, sig }));
+  it("accepts the bound's edge: three reasons of 200 characters each", () => {
+    const edge = { ...payload, reasons: ["a".repeat(200), "b".repeat(200), "\u{1F600}".repeat(200)] };
+    expect(parseVerdictEnvelope({ payload: edge, sig })).toEqual({ payload: edge, sig });
+  });
   it.each([
     ["an extra top-level key", { payload, sig, extra: 1 }],
     ["an extra payload key", { payload: { ...payload, extra: 1 }, sig }],
@@ -25,6 +29,9 @@ describe("parseVerdictEnvelope", () => {
     ["a signature that is not 128 hex chars", { payload, sig: "b".repeat(127) }],
     ["a fractional atMs", { payload: { ...payload, atMs: 1.5 }, sig }],
     ["non-string reasons", { payload: { ...payload, reasons: [1] }, sig }],
+    ["no reasons", { payload: { ...payload, reasons: [] }, sig }],
+    ["more than three reasons", { payload: { ...payload, reasons: ["a", "b", "c", "d"] }, sig }],
+    ["a reason over 200 characters", { payload: { ...payload, reasons: ["r".repeat(201)] }, sig }],
     ["another envelope version", { payload: { ...payload, v: 2 }, sig }],
   ])("rejects %s", (_name, value) => expect(parseVerdictEnvelope(value)).toBeNull());
 });

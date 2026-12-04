@@ -13,6 +13,8 @@ function names(): NameServicePort { return { readCommittee: async () => ({ membe
 function mirror(): MirrorPort { return { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("1"), key("2"), key("3")] }), topicSubmitKey: async () => key("a"), topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true, transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); }, latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); } }; }
 
 describe("proposer startup", () => {
+  // Each case must fail on its own check: a case that fails earlier for another reason would stay green with its check deleted.
+  const expectedReason: Record<string, string> = { "policy invalid": "policy", "treasury mismatch": "config", "slippage margin": "parameters", "gas margin": "parameters", "inner fee low margin": "parameters", "inner fee high margin": "parameters", "lifetime plus 30 margin": "parameters", "lifetime plus 90 margin": "parameters", "daily cap margin": "parameters", "payer LLM budget": "parameters", "schedule LLM budget": "parameters", "ENS treasury": "committee", "ENS topics": "topics", "committee treasury key": "committee", "proposals submit key": "topics" };
   it.each([
     ["policy invalid", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, policy: { ...c.policy, maxGas: 0n } })],
     ["treasury mismatch", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, treasuryId: "0.0.8" })],
@@ -27,15 +29,15 @@ describe("proposer startup", () => {
     ["schedule LLM budget", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, maxSchedulesPerDay: c.llmDailyCapTotal + 1 })],
     ["ENS treasury", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, parentEnsName: "other.eth" })],
     ["ENS topics", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, topics: { ...c.topics, requests: "0.0.9" } })],
-    ["committee treasury key", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, proposerAccountId: "0.0.9" })],
-    ["proposals submit key", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => ({ ...c, proposerAccountId: "0.0.10" })],
+    ["committee treasury key", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => c],
+    ["proposals submit key", (c: typeof config, _n: NameServicePort, _m: MirrorPort) => c],
   ])("refuses %s", async (_name, mutate) => {
     const n = names(); const m = mirror(); const next = mutate(config, n, m);
     if (_name === "ENS treasury") n.readCommittee = async () => ({ ...(await names().readCommittee("x")), treasuryAccountId: "0.0.9" });
     if (_name === "ENS topics") n.readCommittee = async () => ({ ...(await names().readCommittee("x")), topics: { ...topics, requests: "0.0.10" } });
     if (_name === "committee treasury key") m.accountKey = async () => ({ kind: "single", key: key("9") });
     if (_name === "proposals submit key") m.topicSubmitKey = async () => key("b");
-    expect(await startup(next, { names: n, mirror: m, proposerPublicKey: key("a"), operatorAccountId: "0.0.8", log: () => {} })).toMatchObject({ ok: false });
+    expect(await startup(next, { names: n, mirror: m, proposerPublicKey: key("a"), operatorAccountId: "0.0.8", log: () => {} })).toEqual({ ok: false, reason: expectedReason[_name] });
   });
   it("returns the startup-verified committee for tick-time verdict verification", async () => {
     const result = await startup(config, { names: names(), mirror: mirror(), proposerPublicKey: key("a"), operatorAccountId: "0.0.8", log: () => {} });

@@ -1,8 +1,10 @@
 # Setup scripts (Hedera testnet + ENS on Sepolia)
 
-Creates everything the three workers read at start, then proves it by calling the app's own `startup()` gate. Testnet money only. Public ids end up in `deploy/testnet.json`; nothing secret is written to the repo.
+Creates everything the three workers read at start except the treasury, then proves it by calling the app's own `startup()` gate. Testnet money only. Public ids end up in `deploy/testnet.json`; nothing secret is written to the repo.
 
 ## Run
+
+Prerequisite, done once on 03.12 and not repeated by these scripts: the treasury `0.0.11716692` with key `ThresholdKey(2, [A, B, C])` and its USDC and SAUCE associations were created by `spikes/s1/setup.mjs` (see `spikes/s1/NOTES.md`); `hedera.ts` takes that treasury and the operator as fixed ids and only verifies the treasury key. A fresh deployment is not scripted end to end: run that spike first (from `spikes/`: `SPIKE_ARM_SIGNING=1 node --env-file=<operator env file> s1/setup.mjs`; the flag is required because the spike loads agent keys and signs without the production policy), then put the new treasury and operator ids into `TREASURY` and `OPERATOR` of `hedera.ts`.
 
 ```
 # 1. Hedera: agent fee accounts + HCS topics (operator key from the env file, never printed)

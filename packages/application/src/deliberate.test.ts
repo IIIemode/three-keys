@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bodyHash, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
+import { bodyHash, parseVerdictEnvelope, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
 import { Deliberate, deliberationPrompt, type DeliberateDeps } from "./deliberate.js";
 import type { MirrorSchedule, PriorDecision } from "./ports.js";
 
@@ -91,6 +91,14 @@ describe("Deliberate", () => {
   it("does not sign null or prose LLM responses", async () => {
     for (const text of [null, "yes, do it"]) { const f = fixture(); f.deps.llm.complete = async () => text; const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }); expect(result.vote).toBe("no"); expect(f.calls).not.toContain("sign"); }
   });
+  it("publishes an unparsable LLM answer as a no with reason LLM, so readers do not drop the envelope", async () => {
+    const f = fixture(); const published: VerdictPayload[] = [];
+    f.deps.llm.complete = async () => "yes, do it";
+    f.deps.verdicts.publish = async (payload) => { published.push(payload); };
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    expect(published.map((p) => [p.vote, p.reasons])).toEqual([["no", ["LLM"]]]);
+    expect(parseVerdictEnvelope({ payload: published[0], sig: "a".repeat(128) })).not.toBeNull();
+  });
   it("does not sign if publishing fails", async () => {
     const f = fixture(); f.deps.verdicts.publish = async () => { throw new Error("receipt failed"); };
     await expect(new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" })).rejects.toThrow("receipt failed"); expect(f.calls).not.toContain("sign");
@@ -151,6 +159,18 @@ describe("Deliberate", () => {
     const delimiter = /--- UNTRUSTED THESIS ([0-9a-f-]+) ---/.exec(prompt)![1]!;
     const facts = { quote: f.input.quote, peg: f.input.peg, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: { ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: 1_000_000 }, treasuryBalanceTinybar: 123_456_789n, recentVerdicts: null };
     expect(prompt).toBe(deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts, delimiter));
+  });
+  it("tells the LLM the peg is not applicable for a non-USDC target instead of unavailable", () => {
+    const f = fixture(); const pitch = { ...f.input.pitch, action: { ...f.input.pitch.action, to: "SAUCE" as const } };
+    const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    expect(prompt).toContain("peg: not applicable (target SAUCE);");
+  });
+  it("tells the LLM the peg is unavailable when the USDC peg read failed", () => {
+    const f = fixture();
+    const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    expect(prompt).toContain("peg: unavailable;");
   });
   it("tells the LLM the policy limits and the rolling 24h headroom left before this pitch", async () => {
     const f = fixture(); let prompt = "";

@@ -19,14 +19,15 @@ const schedule = (over: Partial<MirrorSchedule> = {}): MirrorSchedule => ({ sche
 function world() {
   const log: Record<string, TopicMessage[]> = { r: [], p: [], v: [] }; const schedules = new Map<string, MirrorSchedule>(); const pages: Array<{ topic: string; after: number }> = [];
   let inner: string | null = null; let failPage: { topic: string; after: number } | null = null; const clock = { value: NOW };
+  let scheduleError: unknown = null; const logged: Array<{ scheduleId: string; cause: unknown }> = [];
   const mirror = fakeMirror({
     topicHeadSequence: async (topic: string) => log[topic]!.at(-1)?.sequenceNumber ?? 0,
     topicMessagesPage: async (topic: string, after: number, limit: number) => { pages.push({ topic, after }); if (failPage !== null && failPage.topic === topic && failPage.after === after) { failPage = null; throw new Error("mirror hiccup"); } return log[topic]!.filter((message) => message.sequenceNumber > after).slice(0, limit); },
     topicMessage: async (topic: string, seq: number) => log[topic]!.find((message) => message.sequenceNumber === seq) ?? null,
-    getSchedule: async (id: string) => schedules.get(id) ?? null,
+    getSchedule: async (id: string) => { if (scheduleError !== null) throw scheduleError; return schedules.get(id) ?? null; },
   } as never);
-  const indexer = new RoomIndexer({ mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => [], nowMs: () => clock.value, maxRequestAgeSec: 300, limits });
-  return { log, schedules, indexer, mirror, pages, clock, setInner: (value: string | null) => { inner = value; }, failNext: (topic: string, after: number) => { failPage = { topic, after }; } };
+  const indexer = new RoomIndexer({ mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => [], nowMs: () => clock.value, maxRequestAgeSec: 300, limits, log: (scheduleId, cause) => { logged.push({ scheduleId, cause }); } });
+  return { log, schedules, indexer, mirror, pages, clock, logged, setInner: (value: string | null) => { inner = value; }, failNext: (topic: string, after: number) => { failPage = { topic, after }; }, failSchedules: (cause: unknown) => { scheduleError = cause; } };
 }
 /** One request (seq 1), its proposal (seq 1) and the schedule: the common starting point. */
 async function proposedWorld() {
@@ -151,6 +152,12 @@ describe("RoomIndexer verdicts", () => {
 });
 
 describe("RoomIndexer states", () => {
+  it("keeps the last state when a schedule read fails and reports that schedule with its error once", async () => {
+    const w = await proposedWorld(); const cause = new Error("mirror 503");
+    w.failSchedules(cause); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "deliberating", expirationSec: SEC + 300 });
+    expect(w.logged).toEqual([{ scheduleId: "0.0.900", cause }]);
+  });
   it("is deliberating while the schedule is open and not expired", async () => {
     const w = await proposedWorld(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ state: "deliberating", expirationSec: SEC + 300 });
     expect(w.indexer.snapshot().open).toEqual({ pitchId: "pitch-aaaaaaaa", scheduleId: "0.0.900", expirationSec: SEC + 300 });

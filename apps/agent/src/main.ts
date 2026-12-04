@@ -1,9 +1,9 @@
-import { lstat, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type HeartbeatTopicPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort, type VerdictVerifierPort, type CommitteeMember, TopicVerdictHistory } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaHeartbeatTopic, HederaScheduleSigner, HederaVerdictTopic, HederaVerdictVerifier, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
+import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaHeartbeatTopic, HederaScheduleSigner, HederaVerdictTopic, HederaVerdictVerifier, keyFileIsSafe, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
 import { EnsVerdictTopic } from "./ensVerdictQueue.js";
 
 export type AgentConfig = {
@@ -119,16 +119,7 @@ export function parseConfig(raw: string): AgentConfig {
   return config;
 }
 
-/** Private agent keys must be a regular file readable only by the worker's OS user. */
-export async function keyFileIsSafe(path: string): Promise<boolean> {
-  try {
-    const stat = await lstat(path);
-    return typeof process.geteuid === "function" && stat.isFile() && stat.uid === process.geteuid() && (stat.mode & 0o077) === 0;
-  } catch {
-    return false;
-  }
-}
-export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
+export { acquireLock, keyFileIsSafe, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
 /** One failed tick (mirror 429/5xx, RPC timeout) is logged and retried on the next tick; it never ends the worker. */
 export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean, log: (message: string) => void, heartbeat: HeartbeatTopicPort | null, clock: ClockPort = { nowMs: Date.now }, heartbeatIntervalSec = 240): Promise<void> {
