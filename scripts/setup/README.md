@@ -8,6 +8,16 @@ Creates everything the three workers read at start, then proves it by calling th
 # 1. Hedera: agent fee accounts + HCS topics (operator key from the env file, never printed)
 node --env-file="$HOME/.config/ethglobal/hedera.env" scripts/setup/hedera.ts
 
+# Add the heartbeat topic, then rerun ENS records so the owner writes hcs-heartbeats.
+node --env-file="$HOME/.config/ethglobal/hedera.env" scripts/setup/hedera.ts heartbeats-topic
+
+# Create the separate visitor sponsor (default 300 HBAR) and top up agent fees before heartbeats.
+node --env-file="$HOME/.config/ethglobal/hedera.env" scripts/setup/hedera.ts web-sponsor [--hbar 300]
+node --env-file="$HOME/.config/ethglobal/hedera.env" scripts/setup/hedera.ts topup-fees [--to 60]
+
+# Deployment drain gate (read-only mirror-node check).
+node --experimental-transform-types --import scripts/setup/ts-resolve.mjs scripts/setup/check-open-schedules.ts
+
 # 2. ENS: resolvers, subnames, records, roles, negative and positive checks, startup gate
 bash scripts/setup/ens.sh
 ```
@@ -19,7 +29,8 @@ Needs Node >= 24, Foundry (`cast`), `jq`, `python3`. The owner key is the Foundr
 | step | what | where recorded |
 |---|---|---|
 | Hedera | three fee accounts (key = the agent's own public key, 5 HBAR, memo `three-keys <agent> fee`) | `agents.<name>.feeAccount` |
-| Hedera | topics `requests` (no submit key), `proposals` (submit key = operator), `verdicts` (submit key = threshold 1 of A, B, C); no admin key on any topic, so the submit keys can never be swapped | `topics.*` |
+| Hedera | topics `requests` (no submit key), `proposals` (submit key = operator), `verdicts` and `heartbeats` (submit key = threshold 1 of A, B, C); no admin key on any topic, so the submit keys can never be swapped | `topics.*` |
+| Hedera | separate `webSponsor` account (key written once outside the repo) and top-ups that bring each agent fee account only up to the requested balance | `webSponsor`, balances |
 | Hedera | mirror-node verification of every key and memo, treasury key still `ThresholdKey(2,[A,B,C])` | exit code |
 | ENS | one Permissioned Resolver each for `gpt` (salt version 202) and `gemini` (203); `claude` keeps its S4 resolver | `ens.agents.<name>.resolver` |
 | ENS | subnames `gpt` and `gemini` in the parent UserRegistry, owned by the OWNER (an agent owning its subname could repoint the resolver) | chain |

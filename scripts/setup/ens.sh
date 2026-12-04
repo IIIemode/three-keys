@@ -167,12 +167,16 @@ ensure_records() { # name resolver key value [key value ...]
 }
 
 TREASURY=$(jq -r .treasury "$DEPLOY")
-ensure_records "$PARENT_NAME" "$PARENT_RESOLVER" \
-  committee "claude,gpt,gemini" \
-  hedera-treasury "$TREASURY" \
-  hcs-requests "$(jq -r .topics.requests "$DEPLOY")" \
-  hcs-proposals "$(jq -r .topics.proposals "$DEPLOY")" \
+PARENT_RECORDS=(
+  committee "claude,gpt,gemini"
+  hedera-treasury "$TREASURY"
+  hcs-requests "$(jq -r .topics.requests "$DEPLOY")"
+  hcs-proposals "$(jq -r .topics.proposals "$DEPLOY")"
   hcs-verdicts "$(jq -r .topics.verdicts "$DEPLOY")"
+)
+HEARTBEATS=$(jq -r '.topics.heartbeats // empty' "$DEPLOY")
+if [ -n "$HEARTBEATS" ]; then PARENT_RECORDS+=(hcs-heartbeats "$HEARTBEATS"); fi
+ensure_records "$PARENT_NAME" "$PARENT_RESOLVER" "${PARENT_RECORDS[@]}"
 for l in $LABELS; do
   ensure_records "$(agent_name "$l")" "$(agent_resolver "$l")" \
     hedera-pubkey "$(jq -r ".agents.$l.hederaPubkey" "$DEPLOY" | tr '[:upper:]' '[:lower:]')" \

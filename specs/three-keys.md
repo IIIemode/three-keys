@@ -32,7 +32,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 ## 3. Core flow
 
-1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage). Visitor solves a short challenge; backend sends 0.5 HBAR to the EVM alias (hollow account, ~1 HBAR creation fee paid by the sponsor). Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account -> account completes. Sponsor wallet has a hard daily cap; one claim per browser challenge. Wallet connect is out of scope.
+1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage). Visitor solves a short challenge; backend sends 0.5 HBAR to the EVM alias (hollow account, ~1 HBAR creation fee paid by the separate web sponsor). Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account -> account completes. Sponsor wallet has a hard daily cap; one claim per browser challenge; proposer also enforces `maxSchedulesPerHour`. Wallet connect is out of scope.
 2. **Pitch** = structured action from the whitelist + thesis text (≤ 500 chars). Whitelist v2: `swap N HBAR -> USDC` (V1 pool 0.0.2661044) and `swap N HBAR -> SAUCE` (V1 pool 0.0.2656382) - one selector, one direction. Grants and token -> HBAR are cut.
 3. **Proposal (proposer service, holds no treasury key).** Global queue: **at most one open schedule** for the treasury. Proposer reads a fresh SaucerSwap quote, computes `minOut` (slippage ≤ 2 %), deadline, gas; creates `ScheduleCreate` with inner `ContractExecute` on V1 router: payer = treasury, payable amount = N HBAR, `expirationTime` = now + 10 min, `adminKey` = proposer key, memo = `pitchId`. Publishes a signed envelope `{v, pitchId, scheduleId, bodyHash, requestSeq}` to topic `proposals` (submit key = proposer). The visitor's own requests-topic message is the evidence, so the proposer cannot alter the thesis.
 4. **Deliberation (each agent worker independently).**
@@ -94,6 +94,7 @@ scripts/setup            treasury, keys, topics, associations, ENS names and rol
 - Public starter (`create-next-app` or Scaffold HBAR) disclosed in `BUILD-PROVENANCE.md`.
 - **UI - four states:** (1) committee cards from ENS with peg/stress panel; (2) pitch form; (3) live deliberation: verdict cards + signature meter 0/2 -> 2/2 + countdown; (4) outcome: executed (CONTRACTCALL link + balance delta) or rejected (deleted/expired). Counters from mirror node. Sans-serif only, headings weight ≤ 650, hierarchy by size and color.
 - **Health:** `GET /api/health` asserts the live invariants, not just uptime: ENS committee == treasury key on Hedera (set and threshold), mirror node reachable, each worker's last heartbeat on HCS younger than 5 min. Judges test asynchronously; the deploy smoke checks it with retries, not a single sleep.
+- **Heartbeat:** agents publish a signed pulse every 240 s to a separate `heartbeats` HCS topic (submit key = threshold 1 of the three agent keys). Health treats a pulse older than 540 s as unhealthy; the three fee accounts spend about 13 HBAR/day on pulses.
 - **Hosting:** workers and proposer on one Linux server (systemd, separate users). Web on the same server behind HTTPS, else Vercel. Live URL is mandatory for ENS.
 
 ## 9. First hours after 20:00 (spikes before features)

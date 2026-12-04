@@ -5,10 +5,12 @@
 // Needs HEDERA_OPERATOR_ID and HEDERA_OPERATOR_KEY (the operator = proposer) in the environment.
 // Never opens an agent Hedera key: an AccountCreate with a public key needs no signature of that key.
 // Creates only what deploy/testnet.json does not list yet and writes the file after each creation.
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { DEPLOY_FILE, decodeMirrorKey, loadDeploy, mirror, mirrorTxId, pollMirror, S1_STATE_FILE, saveDeploy, sdk, sleep, type Json } from "./lib.ts";
 
-const { AccountCreateTransaction, AccountId, Client, Hbar, KeyList, PrivateKey, PublicKey, Status, TopicCreateTransaction, TransactionId } = sdk;
+const { AccountCreateTransaction, AccountId, Client, Hbar, KeyList, PrivateKey, PublicKey, Status, TopicCreateTransaction, TransactionId, TransferTransaction } = sdk;
 
 const TREASURY = "0.0.11716692";
 const OPERATOR = "0.0.11597533";
@@ -18,7 +20,16 @@ const AGENTS = [
   { label: "gpt", slot: "B" },
   { label: "gemini", slot: "C" },
 ] as const;
-const TOPICS = ["requests", "proposals", "verdicts"] as const;
+const TOPICS = ["requests", "proposals", "verdicts", "heartbeats"] as const;
+const command = process.argv[2] ?? "all";
+if (!["all", "heartbeats-topic", "web-sponsor", "topup-fees"].includes(command)) fail("usage: hedera.ts [heartbeats-topic|web-sponsor [--hbar N]|topup-fees [--to N]]");
+function optionNumber(name: string, fallback: number): number {
+  const index = process.argv.indexOf(name);
+  if (index === -1) return fallback;
+  const value = Number(process.argv[index + 1]);
+  if (!Number.isFinite(value) || value <= 0) fail(`invalid ${name}`);
+  return value;
+}
 /** A transaction cannot reach consensus after validStart + 120 s; the extra minutes cover mirror lag. */
 const NEVER_EXECUTED_AFTER_MS = 300_000;
 
@@ -133,6 +144,7 @@ async function ensure(item: Item): Promise<void> {
 // ---- 1. agent fee accounts -------------------------------------------------------------------------------
 
 for (const [index, { label }] of AGENTS.entries()) {
+  if (command !== "all") break;
   await ensure({
     item: `fee-account:${label}`,
     txName: "CRYPTOCREATEACCOUNT",
@@ -155,7 +167,7 @@ const submitKeyFor = (topic: (typeof TOPICS)[number]): Json | null => {
   return new KeyList(slotKeys.map((key) => PublicKey.fromStringECDSA(key)), 1);
 };
 
-for (const topic of TOPICS) {
+for (const topic of command === "heartbeats-topic" ? ["heartbeats"] as const : command === "all" ? TOPICS : []) {
   await ensure({
     item: `topic:${topic}`,
     txName: "CONSENSUSCREATETOPIC",
@@ -170,10 +182,47 @@ for (const topic of TOPICS) {
   });
 }
 
+// ---- 2b. web sponsor and fee top-ups --------------------------------------------------------------------
+
+if (command === "web-sponsor") {
+  if (typeof state.webSponsor === "string") console.log(`ok (exists)  web sponsor = ${state.webSponsor}`);
+  else {
+    const keyPath = join(homedir(), ".config", "three-keys", "keys", "web-sponsor.key");
+    const pendingOnly = existsSync(keyPath);
+    if (pendingOnly && !state.pending["web-sponsor"]) fail(`web sponsor key exists at ${keyPath} but deploy state is missing`);
+    if (!pendingOnly) mkdirSync(join(homedir(), ".config", "three-keys", "keys"), { recursive: true, mode: 0o700 });
+    const webSponsorKey = pendingOnly ? undefined : PrivateKey.generateECDSA();
+    if (webSponsorKey !== undefined) writeFileSync(keyPath, `${webSponsorKey.toStringRaw()}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    await ensure({
+      item: "web-sponsor", txName: "CRYPTOCREATEACCOUNT",
+      build: (txId) => { if (webSponsorKey === undefined) fail("web sponsor pending transaction was not found on the mirror"); return new AccountCreateTransaction().setTransactionId(txId).setKeyWithoutAlias(webSponsorKey.publicKey).setInitialBalance(new Hbar(optionNumber("--hbar", 300))).setAccountMemo("three-keys web sponsor"); },
+      read: (receipt) => receipt.accountId.toString(),
+      record: (entityId, txId) => { state.webSponsor = entityId; state.hederaTxs["web-sponsor"] = txId; },
+      done: () => typeof state.webSponsor === "string",
+    });
+  }
+}
+
+if (command === "topup-fees") {
+  const targetTinybar = BigInt(Math.round(optionNumber("--to", 60) * 100_000_000));
+  for (const { label } of AGENTS) {
+    const id = state.agents[label]?.feeAccount;
+    if (typeof id !== "string") fail(`fee account for ${label} is missing`);
+    const balance = await balanceTinybar(id);
+    if (balance < targetTinybar) {
+      const missing = targetTinybar - balance;
+      const receipt = await (await new TransferTransaction().addHbarTransfer(OPERATOR, Hbar.fromTinybars(-missing)).addHbarTransfer(id, Hbar.fromTinybars(missing)).execute(client)).getReceipt(client);
+      if (receipt.status !== Status.Success) fail(`topup ${label}: receipt status ${receipt.status.toString()}`);
+    }
+    console.log(`${label} fee balance: ${(Number(await balanceTinybar(id)) / 1e8).toFixed(8)} HBAR`);
+  }
+}
+
 // ---- 3. verify everything from the mirror node -----------------------------------------------------------
 
 const problems: string[] = [];
 for (const [index, { label }] of AGENTS.entries()) {
+  if (command !== "all" && command !== "topup-fees") break;
   const id: string = state.agents[label].feeAccount;
   const account = await pollMirror(`/api/v1/accounts/${id}`, (body) => body.key !== undefined);
   const key = decodeMirrorKey(account.key);
@@ -182,7 +231,7 @@ for (const [index, { label }] of AGENTS.entries()) {
   if (BigInt(account.balance.balance) <= 0n) problems.push(`fee account ${label} ${id}: no balance`);
 }
 
-for (const topic of TOPICS) {
+for (const topic of command === "heartbeats-topic" ? ["heartbeats"] as const : command === "all" ? TOPICS : []) {
   const id: string = state.topics[topic];
   const body = await pollMirror(`/api/v1/topics/${id}`, (value) => value.topic_id === id);
   if (body.memo !== `three-keys ${topic}`) problems.push(`topic ${topic} ${id}: unexpected memo`);
@@ -193,7 +242,7 @@ for (const topic of TOPICS) {
   } else if (topic === "proposals") {
     if (submit?.kind !== "single" || submit.key !== operatorPublicKey) problems.push(`topic proposals ${id}: submit key is not the operator public key`);
   } else if (submit?.kind !== "threshold" || submit.threshold !== 1 || !sameSet(submit.keys, slotKeys)) {
-    problems.push(`topic verdicts ${id}: submit key is not threshold 1 of [A, B, C]`);
+    problems.push(`topic ${topic} ${id}: submit key is not threshold 1 of [A, B, C]`);
   }
 }
 await checkTreasury();

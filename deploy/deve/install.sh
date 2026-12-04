@@ -6,6 +6,14 @@ NODE_VERSION="v24.23.0"
 NODE_ARCHIVE="node-${NODE_VERSION}-linux-x64.tar.xz"
 NODE_BASE="https://nodejs.org/dist/${NODE_VERSION}"
 APP="/opt/three-keys/app"
+DEPS_ONLY=false
+if [[ ${1:-} == "--deps-only" ]]; then
+  DEPS_ONLY=true
+  APP=${2:-}
+  [[ -n ${APP} ]] || { echo "usage: install.sh [--deps-only /path/to/app]" >&2; exit 1; }
+elif [[ $# -gt 0 ]]; then
+  APP=$1
+fi
 workdir=""
 usage_out=""
 cleanup() {
@@ -39,6 +47,7 @@ export PATH=/opt/three-keys/node/bin:$PATH
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export CI=true
 corepack pnpm --dir "${APP}" install --frozen-lockfile
+if [[ ${DEPS_ONLY} == true ]]; then exit 0; fi
 for name in fal.env openai.env; do [[ -f "/etc/three-keys/${name}" ]] || { echo "missing /etc/three-keys/${name}" >&2; exit 1; }; done
 ln -sfn fal.env /etc/three-keys/claude.llm.env
 ln -sfn fal.env /etc/three-keys/gemini.llm.env
