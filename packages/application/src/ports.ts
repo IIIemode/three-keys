@@ -170,8 +170,12 @@ export interface HeartbeatTopicPort {
   beat(): Promise<void>;
 }
 
+/** A committee verdict read back from the verdicts topic; its signature was checked against the named agent's ENS key. */
+export type RecentVerdict = { agent: string; scheduleId: string; vote: "yes" | "no"; reasons: string[]; atMs: number };
+
 export interface VerdictHistoryPort {
-  recent(limit: number): Promise<unknown[]>;
+  /** Newest first, at most `limit`; verdicts on the pitch or schedule under deliberation are left out so agents vote independently. */
+  recent(limit: number, exclude: { pitchId: string; scheduleId: string }): Promise<RecentVerdict[]>;
 }
 
 export interface SignerPort {

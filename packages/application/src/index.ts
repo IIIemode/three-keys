@@ -11,3 +11,4 @@ export * from "./accountCounts.js";
 export * from "./relay.js";
 export * from "./market.js";
 export * from "./rateLimiter.js";
+export * from "./verdictHistory.js";

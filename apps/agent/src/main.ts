@@ -1,9 +1,9 @@
 import { lstat, readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type HeartbeatTopicPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
+import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type HeartbeatTopicPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort, type VerdictVerifierPort, type CommitteeMember, TopicVerdictHistory } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaHeartbeatTopic, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
+import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaHeartbeatTopic, HederaScheduleSigner, HederaVerdictTopic, HederaVerdictVerifier, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
 import { EnsVerdictTopic } from "./ensVerdictQueue.js";
 
 export type AgentConfig = {
@@ -17,7 +17,7 @@ export type AgentConfig = {
 };
 
 export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; agentPublicKey: string; log: (message: string) => void };
-export type StartupResult = { ok: false; reason: string; persona?: undefined } | { ok: true; persona: string; reason?: undefined };
+export type StartupResult = { ok: false; reason: string; persona?: undefined } | { ok: true; persona: string; members: Pick<CommitteeMember, "label" | "hederaPubkey">[]; reason?: undefined };
 export type AgentAdapters = {
   mirror: () => MirrorPort;
   decoder: () => ScheduleDecoderPort;
@@ -28,6 +28,7 @@ export type AgentAdapters = {
   llm: () => LlmPort;
   verdicts: () => VerdictTopicPort;
   signer: () => SignerPort;
+  verifier: () => VerdictVerifierPort;
   cursor: () => CursorStorePort;
   clock: () => ClockPort;
 };
@@ -93,7 +94,7 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
     deps.log("proposals topic submit key != proposer key"); return { ok: false, reason: "topics" };
   }
   deps.log("ENS committee == Hedera treasury key");
-  return { ok: true, persona: ownMember[0]!.agentContext };
+  return { ok: true, persona: ownMember[0]!.agentContext, members: committee.members.map((member) => ({ label: member.label, hederaPubkey: member.hederaPubkey })) };
 }
 
 export function parseConfig(raw: string): AgentConfig {
@@ -154,6 +155,8 @@ export function composeAgent(config: AgentConfig, gate: Extract<StartupResult, {
     deliberate: new Deliberate({
       mirror, decoder: adapters.decoder(), dex: adapters.dex(), market: adapters.market(), decisions: adapters.decisions(),
       outstanding: adapters.outstanding(), llm: adapters.llm(), verdicts: adapters.verdicts(), signer: adapters.signer(), clock: adapters.clock(),
+      // Members come from the startup gate, which already matched them against the treasury key on Hedera.
+      verdictHistory: new TopicVerdictHistory({ mirror, verifier: adapters.verifier(), members: gate.members, topicId: config.topics.verdicts }),
       config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona, log,
     }),
     cursor: adapters.cursor(),
@@ -210,7 +213,7 @@ export async function runAgent(configPath: string, log: (message: string) => voi
       market: () => new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
       decisions: () => new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: () => new FileOutstanding(`${config.dataDir}/outstanding.json`),
       llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }, authValue, fetch, () => new Date(), log),
-      verdicts: () => new EnsVerdictTopic(new HederaVerdictTopic(client, config.topics.verdicts, key), ensWriter, config.ens.maxWritesPerDay ?? 150, log), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
+      verdicts: () => new EnsVerdictTopic(new HederaVerdictTopic(client, config.topics.verdicts, key), ensWriter, config.ens.maxWritesPerDay ?? 150, log), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key), verifier: () => new HederaVerdictVerifier(),
       cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => clock,
     }, log);
     await pollLoop(

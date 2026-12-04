@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evaluatePolicy, proposerMinOut, validatePolicyConfig } from "./policy.js";
+import { dailyCapRemainingTinybar, evaluatePolicy, formatHbar, proposerMinOut, validatePolicyConfig } from "./policy.js";
 import { bodyHash } from "./scheduledBody.js";
 import { address, config, validInput } from "./policyFixture.js";
 import type { PolicyInput } from "./policy.js";
@@ -149,5 +149,15 @@ describe("validatePolicyConfig", () => {
       "maxQuoteAgeMs must be a positive safe integer", "perPitchCapTinybar must be positive",
       "routerEvmAddress must be an EVM address", "tokenEvmAddress.USDC must differ from whbarEvmAddress",
     ]));
+  });
+});
+
+describe("prompt figures", () => {
+  it("daily headroom subtracts executed and own outstanding from the cap and never goes negative", () => {
+    expect(dailyCapRemainingTinybar(2_000n, 500n, 300n)).toBe(1_200n);
+    expect(dailyCapRemainingTinybar(2_000n, 1_900n, 300n)).toBe(0n);
+  });
+  it("formats tinybar as exact HBAR", () => {
+    expect(formatHbar(150_000_000n)).toBe("1.5"); expect(formatHbar(2_000_000_000n)).toBe("20"); expect(formatHbar(1n)).toBe("0.00000001"); expect(formatHbar(0n)).toBe("0");
   });
 });

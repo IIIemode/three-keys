@@ -109,6 +109,19 @@ export function proposerMinOut(quoteAmountOut: bigint, proposerSlippageBps: numb
   return quoteAmountOut * BigInt(10_000 - proposerSlippageBps) / 10_000n;
 }
 
+/** Rolling 24 h headroom left before a new pitch, by the same terms as the DAILY_CAP check; never negative. Shown to the LLM only, the check itself stays in evaluatePolicy. */
+export function dailyCapRemainingTinybar(dailyCapTinybar: bigint, executedLast24hTinybar: bigint, ownOutstandingSignedTinybar: bigint): bigint {
+  const left = dailyCapTinybar - executedLast24hTinybar - ownOutstandingSignedTinybar;
+  return left > 0n ? left : 0n;
+}
+
+/** 150000000n -> "1.5", 200000000n -> "2": exact decimal HBAR, no float rounding. */
+export function formatHbar(tinybar: bigint): string {
+  const sign = tinybar < 0n ? "-" : ""; const abs = tinybar < 0n ? -tinybar : tinybar;
+  const fraction = (abs % 100_000_000n).toString().padStart(8, "0").replace(/0+$/, "");
+  return `${sign}${abs / 100_000_000n}${fraction === "" ? "" : `.${fraction}`}`;
+}
+
 /** Evaluates every independent signer refusal; failures are collected, not short-circuited. */
 export function evaluatePolicy(input: PolicyInput): PolicyResult {
   const { body, pitch, config, quote, peg } = input;
