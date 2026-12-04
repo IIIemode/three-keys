@@ -4,7 +4,7 @@ import { parseVerdictEnvelope } from "./verdictEnvelope.js";
 
 describe("heartbeat envelope", () => {
   const heartbeat = { payload: { kind: "heartbeat", agent: "claude", atMs: 1 }, sig: "a".repeat(128) };
-  const verdict = { payload: { v: 1, agent: "claude", pitchId: "pitch", scheduleId: "0.0.1", bodyHash: "a".repeat(64), vote: "no", reasons: [], atMs: 1 }, sig: "a".repeat(128) };
+  const verdict = { payload: { v: 1, agent: "claude", pitchId: "pitch", scheduleId: "0.0.1", bodyHash: "a".repeat(64), vote: "no", reasons: ["PEG"], atMs: 1 }, sig: "a".repeat(128) };
 
   it("keeps heartbeat and verdict signing domains separate", () => {
     expect(parseHeartbeatEnvelope(heartbeat)).toEqual(heartbeat);

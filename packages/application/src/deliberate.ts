@@ -105,7 +105,9 @@ export class Deliberate {
 
   private async publish(pitchId: string, scheduleId: string, verdictBodyHash: string, vote: "yes" | "no", reasons: string[], atMs: number): Promise<void> {
     await this.deps.decisions.markPublishAttempt(pitchId, scheduleId);
-    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: verdictBodyHash, vote, reasons: reasons.slice(0, 3), atMs });
+    // Readers drop an envelope without 1-3 reasons; only an unparsable LLM answer yields none, so it is published as "LLM".
+    const bounded = reasons.length === 0 ? ["LLM"] : reasons.slice(0, 3);
+    await this.deps.verdicts.publish({ v: 1, agent: this.deps.agent, pitchId, scheduleId, bodyHash: verdictBodyHash, vote, reasons: bounded, atMs });
     await this.deps.decisions.markPublished(pitchId, scheduleId);
   }
 

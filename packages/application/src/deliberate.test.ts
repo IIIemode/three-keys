@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bodyHash, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
+import { bodyHash, parseVerdictEnvelope, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
 import { Deliberate, deliberationPrompt, type DeliberateDeps } from "./deliberate.js";
 import type { MirrorSchedule, PriorDecision } from "./ports.js";
 
@@ -90,6 +90,14 @@ describe("Deliberate", () => {
   });
   it("does not sign null or prose LLM responses", async () => {
     for (const text of [null, "yes, do it"]) { const f = fixture(); f.deps.llm.complete = async () => text; const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }); expect(result.vote).toBe("no"); expect(f.calls).not.toContain("sign"); }
+  });
+  it("publishes an unparsable LLM answer as a no with reason LLM, so readers do not drop the envelope", async () => {
+    const f = fixture(); const published: VerdictPayload[] = [];
+    f.deps.llm.complete = async () => "yes, do it";
+    f.deps.verdicts.publish = async (payload) => { published.push(payload); };
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    expect(published.map((p) => [p.vote, p.reasons])).toEqual([["no", ["LLM"]]]);
+    expect(parseVerdictEnvelope({ payload: published[0], sig: "a".repeat(128) })).not.toBeNull();
   });
   it("does not sign if publishing fails", async () => {
     const f = fixture(); f.deps.verdicts.publish = async () => { throw new Error("receipt failed"); };
