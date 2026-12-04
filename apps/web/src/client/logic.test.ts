@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
@@ -85,6 +87,10 @@ describe("committee role", () => {
     expect(committeeRole("You are the committee's risk officer. Preserve capital first.")).toBe("Risk officer");
     expect(committeeRole("You are the committee\u2019s growth investor. Seek bounded upside.")).toBe("Growth investor");
     expect(committeeRole("You are the committee's contrarian quant. Consider the data.")).toBe("Contrarian quant");
+  });
+  it("reads the role from every runtime persona file that setup publishes to ENS, whatever ends its opening clause", () => {
+    const roles = { "claude-risk-officer.md": "Risk officer", "gpt-growth-investor.md": "Growth investor", "gemini-contrarian-quant.md": "Contrarian quant" };
+    for (const [file, role] of Object.entries(roles)) expect(committeeRole(readFileSync(fileURLToPath(new URL(`../../../../prompts/${file}`, import.meta.url)), "utf8")), file).toBe(role);
   });
   it("is null when the text does not open with that sentence, so a role is never invented", () => {
     for (const text of ["", "persona", "Preserve capital. You are the committee's risk officer.", "You are the committee's risk officer", "You are a risk officer."]) expect(committeeRole(text), text).toBeNull();

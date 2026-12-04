@@ -98,9 +98,9 @@ export function pollIsStale(poll: PollState, nowMs: number): boolean {
   return poll.lastError !== null || nowMs - (poll.lastOkAtMs ?? poll.firstAttemptAtMs) > STALE_AFTER_INTERVALS * poll.intervalMs;
 }
 
-/** The committee's role from the first sentence of its ENS `agent-context` ("You are the committee's risk officer."), or null: a role is never guessed. */
+/** The committee's role from the opening clause of its ENS `agent-context` ("You are the committee's risk officer." or "...contrarian quant: ..."), or null: a role is never guessed. */
 export function committeeRole(agentContext: string): string | null {
-  const match = /^\s*You are the committee['\u2019]s ([A-Za-z][A-Za-z -]{1,40}?)\./.exec(agentContext);
+  const match = /^\s*You are the committee['\u2019]s ([A-Za-z][A-Za-z -]{1,40}?)[.:]/.exec(agentContext);
   return match === null ? null : `${match[1]![0]!.toUpperCase()}${match[1]!.slice(1).toLowerCase()}`;
 }
 
