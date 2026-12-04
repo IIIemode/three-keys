@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadProposerFacts, parseConfig } from "./config.js";
+import { loadProposerFacts, parseConfig, quotaExemptions } from "./config.js";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const committed = async () => JSON.parse(await readFile(`${root}deploy/web.json`, "utf8")) as Record<string, unknown>;
@@ -25,6 +25,7 @@ describe("web config", () => {
     expect(() => parse({ ...base, pitchMinTinybar: "300000000" })).toThrow("pitch minimum exceeds maximum");
     expect(() => parse({ ...base, trustedProxies: ["not an ip"] })).toThrow("invalid trustedProxies");
     expect(() => parse({ ...base, dataDir: undefined })).toThrow("invalid dataDir");
+    expect(() => parse({ ...base, quotaExemptPath: "web-quota-exempt.json" })).toThrow("invalid quotaExemptPath");
   });
   // maxSchedulesPerDay, maxSchedulesPerHour and maxProposalsPerPayerPerDay are not in web.json at all: loadProposerFacts reads them from the deployed proposer.json, one source.
   it("carries the same limits as the proposer's committed config, so the page never promises what the proposer does not enforce", async () => {
@@ -50,5 +51,31 @@ describe("proposer facts", () => {
   });
   it("fails on a proposer config without limits", async () => {
     await expect(loadProposerFacts("deploy/web.json", root)).rejects.toThrow();
+  });
+});
+
+describe("quota exemptions", () => {
+  const proxies = ["172.20.0.0/16"];
+  const file = async (content: string) => { const path = join(await mkdtemp(join(tmpdir(), "tk-exempt-")), "exempt.json"); await writeFile(path, content); return path; };
+
+  it("adds the addresses of the server-side file to the trusted proxies", async () => {
+    const quotaExemptPath = await file(JSON.stringify({ addresses: ["203.0.113.7", "2001:db8::/64"] }));
+    expect(await quotaExemptions({ trustedProxies: proxies, quotaExemptPath })).toEqual(["172.20.0.0/16", "203.0.113.7", "2001:db8::/64"]);
+  });
+  it("treats a missing file, or no path at all, as no exemption", async () => {
+    expect(await quotaExemptions({ trustedProxies: proxies, quotaExemptPath: join(tmpdir(), "tk-exempt-absent", "exempt.json") })).toEqual(proxies);
+    expect(await quotaExemptions({ trustedProxies: proxies })).toEqual(proxies);
+  });
+  it("stops the start on a malformed file without echoing its contents", async () => {
+    for (const content of ["203.0.113.7", JSON.stringify({ addresses: "203.0.113.7" }), JSON.stringify({ addresses: ["203.0.113.300"] }), JSON.stringify({ addresses: ["203.0.113.7/33"] }), JSON.stringify({ addresses: [7] })]) {
+      const failure = quotaExemptions({ trustedProxies: proxies, quotaExemptPath: await file(content) });
+      await expect(failure).rejects.toThrow(/^quota exemption file is (not JSON|invalid)$/);
+      await expect(failure).rejects.not.toThrow(/203\.0\.113/);
+    }
+    await expect(quotaExemptions({ trustedProxies: proxies, quotaExemptPath: tmpdir() })).rejects.toThrow("quota exemption file is unreadable");
+  });
+  it("ships an empty example and points the committed config at a path outside the repository", async () => {
+    expect(JSON.parse(await readFile(`${root}deploy/web-quota-exempt.example.json`, "utf8"))).toEqual({ addresses: [] });
+    expect((await committed()).quotaExemptPath).toBe("/etc/three-keys/web-quota-exempt.json");
   });
 });

@@ -28,5 +28,6 @@
   "sponsorMinHbar": 20,
   "operatorMinHbar": 10,
   "feeAccountMinHbar": 5,
-  "proposerConfigPath": "/opt/three-keys/web/deploy/proposer.json"
+  "proposerConfigPath": "/opt/three-keys/web/deploy/proposer.json",
+  "quotaExemptPath": "/etc/three-keys/web-quota-exempt.json"
 }
