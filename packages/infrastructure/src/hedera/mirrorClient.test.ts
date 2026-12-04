@@ -61,6 +61,18 @@ describe("MirrorClient", () => {
     await expect(client.topicMessage("0.0.1", 1)).resolves.toBeNull();
     await expect(client.topicMessage("0.0.1", 2)).rejects.toThrow("mirror 503");
   });
+  it("turns a non-JSON body (a proxy error page) into a MirrorError with the status, not a bare SyntaxError", async () => {
+    const page = (status: number) => (async () => new Response("<html><body>502 Bad Gateway</body></html>", { status, headers: { "content-type": "text/html" } })) as typeof fetch;
+    const proxy = new MirrorClient("https://mirror.example", page(502));
+    const notJson = { name: "MirrorError", message: "mirror 502: body is not JSON" };
+    await expect(proxy.topicMessagesPage("0.0.1", 0, 100)).rejects.toMatchObject(notJson);
+    await expect(proxy.topicHeadSequence("0.0.1")).rejects.toMatchObject(notJson);
+    await expect(proxy.topicMessage("0.0.1", 2)).rejects.toMatchObject(notJson);
+    await expect(proxy.getSchedule("0.0.5")).rejects.toMatchObject(notJson);
+    await expect(proxy.scheduledInnerResultAt("1.000000001")).rejects.toMatchObject(notJson);
+    await expect(proxy.treasuryDebitsLast24h("0.0.7", 100n)).rejects.toMatchObject(notJson);
+    await expect(new MirrorClient("https://mirror.example", page(200)).getSchedule("0.0.5")).rejects.toMatchObject({ name: "MirrorError", message: "mirror 200: body is not JSON" });
+  });
   it("treats a null request-topic chunk_info as one chunk", async () => {
     const client = new MirrorClient("https://mirror.example", (async () => response({ sequence_number: 1, consensus_timestamp: "1.0", payer_account_id: "0.0.7", message: "e30=", chunk_info: null })) as typeof fetch);
     await expect(client.topicMessage("0.0.1", 1)).resolves.toMatchObject({ chunkTotal: 1 });

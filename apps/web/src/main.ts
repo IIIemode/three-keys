@@ -4,17 +4,23 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CommitteeWatcher, HealthMonitor, MarketWatcher, Onboarding, Relay, RoomIndexer, ServiceError, SlidingWindowLimiter, SponsorAccountCounts } from "@three-keys/application";
-import { EnsNameService, FileIpLimitStore, FileVisitorStore, HederaRelayLedger, HederaSponsorLedger, HederaVerdictVerifier, HmacChallenges, keyFileIsSafe, MirrorClient, SdkRelayDecoder, UniswapMarketDesk } from "@three-keys/infrastructure";
+import { EnsNameService, FileIpLimitStore, FileVisitorStore, HederaRelayLedger, HederaSponsorLedger, HederaVerdictVerifier, HmacChallenges, keyFileIsSafe, MirrorClient, MirrorError, SdkRelayDecoder, UniswapMarketDesk } from "@three-keys/infrastructure";
 import { createApp } from "./app.js";
 import { loadProposerFacts, parseConfig, type WebConfig } from "./config.js";
 
 const root = join(fileURLToPath(new URL("../../..", import.meta.url)));
 const clock = { nowMs: Date.now };
 
-/** Runs a background cycle at a fixed pace, never overlapping itself; a failure is logged by name and the next cycle still runs. */
-function every(name: string, intervalMs: number, cycle: () => Promise<void>, fastUntil?: () => boolean): void {
+/** The log line of a failed cycle: the error name, plus the message only for a MirrorError (status and public mirror body); other errors may carry RPC URLs with keys. */
+export function cycleFailure(name: string, cause: unknown): string {
+  if (cause instanceof MirrorError) return `[web] ${name} cycle failed: ${cause.name}: ${cause.message.slice(0, 200)}`;
+  return `[web] ${name} cycle failed: ${cause instanceof Error ? cause.name : "unknown"}`;
+}
+
+/** Runs a background cycle at a fixed pace, never overlapping itself; a failure is logged and the next cycle still runs. */
+export function every(name: string, intervalMs: number, cycle: () => Promise<void>, fastUntil?: () => boolean): void {
   const run = async (): Promise<void> => {
-    try { await cycle(); } catch (cause) { console.error(`[web] ${name} cycle failed: ${cause instanceof Error ? cause.name : "unknown"}`); }
+    try { await cycle(); } catch (cause) { console.error(cycleFailure(name, cause)); }
     setTimeout(() => void run(), fastUntil !== undefined && !fastUntil() ? Math.min(intervalMs, 10_000) : intervalMs).unref();
   };
   void run();

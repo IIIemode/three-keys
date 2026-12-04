@@ -16,6 +16,15 @@ function sec(value: string | null | undefined): bigint | null {
   return match === null ? null : BigInt(match[1]!);
 }
 
+/** A mirror answer the client cannot use. The message holds only the HTTP status and the public mirror body, so a background loop may log it. */
+export class MirrorError extends Error { override name = "MirrorError"; }
+
+/** A proxy error page (HTML 502/503) is not JSON: it becomes a MirrorError with the status, never a bare SyntaxError. */
+async function readBody(response: Response): Promise<Json> {
+  const text = await response.text();
+  try { return JSON.parse(text) as Json; } catch { throw new MirrorError(`mirror ${response.status}: body is not JSON`); }
+}
+
 function url(base: string, next: string): string {
   return next.startsWith("http") ? next : new URL(next, `${base}/`).toString();
 }
@@ -118,8 +127,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
 
   private async json(path: string): Promise<{ response: Response; body: Json }> {
     const response = await this.request(url(this.base, path), { signal: AbortSignal.timeout(this.timeoutMs) });
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return { response, body };
   }
 
@@ -142,8 +151,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     if (!/^0\.0\.[0-9]{1,19}$/.test(scheduleId)) return null;
     const response = await this.request(url(this.base, `/api/v1/schedules/${encodeURIComponent(scheduleId)}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return mirrorSchedule(body);
   }
 
@@ -225,8 +234,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
   async accountIdByEvmAddress(evm: string): Promise<string | null> {
     const response = await this.request(url(this.base, `/api/v1/accounts/${evm}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return body.account ?? null;
   }
 
@@ -295,8 +304,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     if (!Number.isSafeInteger(sequenceNumber) || sequenceNumber < 1) throw new Error("mirror topic sequence number is invalid");
     const response = await this.request(url(this.base, `/api/v1/topics/${encodeURIComponent(topicId)}/messages/${sequenceNumber}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return topicMessage(body);
   }
 
@@ -329,8 +338,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
     if (!/^0\.0\.\d+@\d+\.\d+$/.test(transactionId)) throw new Error("account-create transaction id is invalid");
     const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     const creates = array(body.transactions, "transactions").filter((transaction) => transaction.name === "CRYPTOCREATEACCOUNT" && transaction.scheduled !== true && (transaction.nonce === undefined || transaction.nonce === 0) && transaction.result !== "DUPLICATE_TRANSACTION");
     if (creates.length === 0) return null;
     const create = creates.find((transaction) => transaction.result === "SUCCESS") ?? creates[0]!;
@@ -342,8 +351,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
   async transactionById(transactionId: string): Promise<{ result: string; scheduleId: string | null; consensusTimestamp: string | null } | null> {
     const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     const transactions = array(body.transactions, "transactions");
     const create = transactions.find((transaction) => transaction.name === "SCHEDULECREATE" && transaction.scheduled === false && (transaction.nonce === undefined || transaction.nonce === 0));
     if (create === undefined || typeof create.result !== "string") throw new Error("mirror schedule create transaction is invalid");
@@ -353,8 +362,8 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
   async scheduledInnerResult(transactionId: string): Promise<string | null> {
     const response = await this.request(url(this.base, `/api/v1/transactions/${encodeURIComponent(mirrorTransactionId(transactionId))}?scheduled=true`), { signal: AbortSignal.timeout(this.timeoutMs) });
     if (response.status === 404) return null;
-    const body = await response.json() as Json;
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    const body = await readBody(response);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     const transactions = array(body.transactions, "transactions");
     if (transactions.length === 0) return null;
     const transaction = transactions[0]!;
@@ -393,13 +402,13 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ from: input.from, to: input.to, value: input.valueTinybar.toString(), data: input.data, block: "latest" }), signal: AbortSignal.timeout(this.timeoutMs),
     });
-    const body = await response.json() as Json;
+    const body = await readBody(response);
     if (response.status === 400) {
       const messages = body._status?.messages;
       const reason = Array.isArray(messages) && typeof messages[0]?.message === "string" ? messages[0].message : "contract revert";
       return { ok: false, reason };
     }
-    if (!response.ok) throw new Error(`mirror ${response.status}: ${JSON.stringify(body)}`);
+    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
     return { ok: true };
   }
 }
