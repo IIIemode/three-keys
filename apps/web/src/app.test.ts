@@ -18,7 +18,7 @@ afterEach(() => { servers.forEach((server) => server.close()); servers = []; });
 async function boot(over: Partial<AppDeps> = {}, publicDir?: string) {
   const seen: VisitorInput[] = []; const relayed: Array<{ bytes: Uint8Array; ip: string | null }> = [];
   const deps: AppDeps = {
-    nowMs: () => NOW, publicDir: publicDir ?? "/nonexistent", trustedProxies: ["127.0.0.0/8"], powBits: 18, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, apiLimiter: new SlidingWindowLimiter(1000, 60_000),
+    nowMs: () => NOW, publicDir: publicDir ?? "/nonexistent", trustedProxies: ["127.0.0.0/8"], powBits: 18, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 17, perHour: 4, perAddressPerDay: 2 }, apiLimiter: new SlidingWindowLimiter(1000, 60_000),
     committee: () => ({ committee, reason: "ready", matched: true }), market: () => ({ treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: NOW }, peg: null, stress: null }),
     health: () => okHealth, room: () => room, pitch: () => null, accounts: () => ({ counts: { hour: 1, day: 2, total: 3 }, asOf: NOW }),
     challenges: { issue: (bits) => ({ id: "id", salt: "salt", bits, expiresAt: NOW + 300_000, mac: "mac", serverTimeMs: NOW }) },
@@ -105,6 +105,10 @@ describe("snapshots", () => {
     const body = JSON.parse((await (await boot()).call("GET", "/api/committee")).text);
     expect(body).toMatchObject({ ready: true, treasury: { hbar: "100.00" }, limits: { maxSchedulesPerHour: 8 }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1" } } });
     expect(body.committee.members[0].agentContext).toHaveLength(600); expect(body.committee.members[0]).toMatchObject({ lastVerdict: "yes: pitch-aaaaaaaa", resolver: expect.stringMatching(/^0x/) });
+  });
+  it("passes the sponsor's account quotas it was given to the committee view, so the page states the enforced numbers", async () => {
+    const body = JSON.parse((await (await boot()).call("GET", "/api/committee")).text);
+    expect(body.accountLimits).toEqual({ perDay: 17, perHour: 4, perAddressPerDay: 2 });
   });
   it("says not ready, with the reason, while there is no matching committee, and refuses onboarding and relay with 503", async () => {
     const { call, seen, relayed } = await boot({ committee: () => ({ committee: null, reason: "ENS unavailable", matched: false }) });

@@ -6,7 +6,7 @@ import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, fo
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
 const room = (over: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ asOf: NOW, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits, ...over });
-const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, ...over });
+const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, ...over });
 
 describe("roomGate", () => {
   it("lets a pitch through when nothing blocks it", () => { expect(roomGate(committee(), room(), NOW)).toBeNull(); });

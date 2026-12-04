@@ -1,5 +1,5 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
-import type { CommitteeView, MemberView } from "../views.js";
+import type { AccountLimits, CommitteeView, MemberView } from "../views.js";
 
 const DAY_MS = 86_400_000;
 
@@ -159,6 +159,11 @@ export function payerAllowance(pitches: readonly RoomPitch[], payer: string, now
   const times = pitches.filter((pitch) => pitch.payer === payer && pitch.createdAtSec !== undefined).map((pitch) => pitch.createdAtSec! * 1000).filter((at) => at >= nowMs - DAY_MS).sort((a, b) => a - b);
   const left = Math.max(0, max - times.length);
   return { used: times.length, left, nextAtMs: left === 0 ? times[times.length - max]! + DAY_MS : null };
+}
+
+/** The sponsor's quotas next to account creation, from the server's own config values. */
+export function sponsorLimitsText(limits: AccountLimits): string {
+  return `The sponsor creates at most ${limits.perDay} new account${limits.perDay === 1 ? "" : "s"} a day for everyone, ${limits.perHour} an hour, and ${limits.perAddressPerDay} a day per network address.`;
 }
 
 /** The line under the account: how many pitches this account may still open today, and when the next one frees up. */

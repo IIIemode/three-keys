@@ -10,7 +10,7 @@ const evil = "<img src=x onerror=alert(1)>";
 const member = (label: string, over: Partial<MemberView> = {}): MemberView => ({ name: `${label}.threekeys.eth`, label, vendor: "lab", model: "m", hederaAccount: "0.0.100", hederaPubkey: "02ab", agentContext: "persona", ...over });
 const members = [member("claude"), member("gpt"), member("gemini")];
 const limits = { schedulesLastHour: 1, maxSchedulesPerHour: 8, schedulesToday: 2, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "300000000", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
-const committeeView = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: 1 }, peg: { spot: 1.0001, twap: 1, deviationBps: 1, limitBps: 50, ok: true, asOf: 1, fetchedAtMs: 1, stale: false }, stress: { ethUsd30mPct: 0.1, btcEth30mPct: 0.2, asOf: 1, fetchedAtMs: 1, stale: false }, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" }, members }, ...over });
+const committeeView = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: { hbar: "100.00", usdc: "1.00", sauce: "2.00", asOf: 1 }, peg: { spot: 1.0001, twap: 1, deviationBps: 1, limitBps: 50, ok: true, asOf: 1, fetchedAtMs: 1, stale: false }, stress: { ethUsd30mPct: 0.1, btcEth30mPct: 0.2, asOf: 1, fetchedAtMs: 1, stale: false }, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, committee: { treasuryAccountId: "0.0.50", topics: { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" }, members }, ...over });
 const pitch = (over: Partial<RoomPitch> = {}): RoomPitch => ({ pitchId: "pitch-aaaaaaaa", requestSeq: 4, payer: "0.0.777", thesis: "a good reason", amountTinybar: "100000000", target: "USDC", requestedAtSec: 1, proposed: true, state: "deliberating", verdicts: [], signatures: 0, scheduleId: "0.0.900", expirationSec: 2_000_000_300, ...over });
 const verdict = (agent: string, vote: "yes" | "no", reasons: string[], sequence = 1) => ({ v: 1 as const, agent, pitchId: "pitch-aaaaaaaa", scheduleId: "0.0.900", bodyHash: "h", vote, reasons, atMs: 1, sequence });
 const context = (over: Partial<Parameters<typeof renderPitch>[2]> = {}) => ({ committee: committeeView(), nowMs: 2_000_000_000_000, onAgain: () => undefined, ...over });
@@ -135,6 +135,12 @@ describe("the account bar", () => {
   it("offers account creation, then shows the account with its HashScan link and the honest key note", () => {
     renderAccount(shell, null); expect(shell.account.querySelector("button")!.textContent).toBe("Get a testnet account");
     renderAccount(shell, { accountId: "0.0.1234" }); expect(shell.account.querySelector('a[href="https://hashscan.io/testnet/account/0.0.1234"]')).not.toBeNull(); expect(shell.account.textContent).toContain("testnet key stored in this browser");
+  });
+  it("states the sponsor's configured quotas next to account creation, and drops them once the browser has an account", () => {
+    renderAccount(shell, null, { perDay: 17, perHour: 4, perAddressPerDay: 2 });
+    expect(shell.account.querySelector(".sponsor-limits")!.textContent).toBe("The sponsor creates at most 17 new accounts a day for everyone, 4 an hour, and 2 a day per network address.");
+    renderAccount(shell, null); expect(shell.account.querySelector(".sponsor-limits")).toBeNull();
+    renderAccount(shell, { accountId: "0.0.1234" }, { perDay: 17, perHour: 4, perAddressPerDay: 2 }); expect(shell.account.querySelector(".sponsor-limits")).toBeNull();
   });
 });
 

@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
-import type { CommitteeView, MemberView, StatsView } from "../views.js";
-import { chipLabel, clock, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
+import type { AccountLimits, CommitteeView, MemberView, StatsView } from "../views.js";
+import { chipLabel, clock, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, sponsorLimitsText, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
 
 /** Every string from a topic, ENS or the API reaches the page through textContent or a text node, never as markup. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -245,9 +245,14 @@ export function renderPitchesLeft(shell: Shell, text: string | null, exhausted: 
   shell.left.hidden = text === null; shell.left.textContent = text ?? ""; shell.left.className = exhausted ? "hint warn" : "muted hint";
 }
 
-export function renderAccount(shell: Shell, account: { accountId: string } | null): void {
+/** Without an account: the button, what it does and the sponsor's quotas once the committee view has delivered them. */
+export function renderAccount(shell: Shell, account: { accountId: string } | null, limits: AccountLimits | null = null): void {
   shell.account.replaceChildren();
-  if (account === null) { shell.account.append(shell.getAccount, el("p", "muted hint", "One click: a small proof of work in your browser, then a funded testnet account.")); return; }
+  if (account === null) {
+    shell.account.append(shell.getAccount, el("p", "muted hint", "One click: a small proof of work in your browser, then a funded testnet account."));
+    if (limits !== null) shell.account.append(el("p", "muted hint sponsor-limits", sponsorLimitsText(limits)));
+    return;
+  }
   const line = el("p", "account-line"); line.append("Account ", link(account.accountId, links.account(account.accountId)), el("span", "muted", " · testnet key stored in this browser"));
   shell.account.append(line);
 }

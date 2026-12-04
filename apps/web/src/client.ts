@@ -46,6 +46,10 @@ function openPitch(pitchId: string | null): void {
   paintPitch(); if (pitchId !== null) { void refreshPitch(); shell.discussion.scrollIntoView({ block: "start", behavior: "smooth" }); }
   drawn.delete("feed"); if (state.room !== null) paintFeed();
 }
+function paintAccount(): void {
+  const limits = state.committee?.accountLimits ?? null;
+  draw("account", { account: state.visitor?.accountId ?? null, limits }, () => renderAccount(shell, state.visitor, limits));
+}
 function pitchAgain(): void { openPitch(null); say("Ready for another pitch."); shell.thesis.focus(); }
 
 function paintFeed(): void {
@@ -61,7 +65,7 @@ async function refreshCommittee(): Promise<void> {
   state.committee = committee; state.offsetMs = time.serverTimeMs - Date.now();
   draw("committee", { ...committee, limits: null }, () => { renderCommittee(shell, committee, { nowMs: nowMs(), onOpenPitch: openPitch }); renderMarket(shell, committee); });
   const min = Number(committee.pitchRange.minTinybar) / 1e8; const max = Number(committee.pitchRange.maxTinybar) / 1e8; shell.amount.min = String(min); shell.amount.max = String(max);
-  syncForm(); paintPitch();
+  paintAccount(); syncForm(); paintPitch();
 }
 async function refreshRoom(): Promise<void> {
   const [room, stats] = await Promise.all([api<RoomSnapshot>("/api/room"), api<StatsView>("/api/stats")]);
@@ -82,7 +86,7 @@ shell.getAccount.addEventListener("click", async () => {
   shell.getAccount.disabled = true; shell.pow.hidden = false; shell.pow.value = 0; say("Creating a key in this browser and solving a small proof of work…");
   try {
     state.visitor = await createAccount((attempts, expected) => { shell.pow.value = Math.min(0.95, attempts / expected); say(`Solving proof of work: ${attempts.toLocaleString()} attempts (about ${expected.toLocaleString()} expected)`); }, { onSettling: () => say("Account creation still settling - retrying") });
-    renderAccount(shell, state.visitor); say("Account ready. Write your pitch.", "ok");
+    paintAccount(); say("Account ready. Write your pitch.", "ok");
   } catch (cause) { say(cause instanceof Error ? cause.message : "Could not create an account", "error"); }
   finally { shell.getAccount.disabled = false; shell.pow.hidden = true; syncForm(); }
 });
@@ -120,6 +124,6 @@ function every(key: keyof typeof polls, cycle: () => Promise<void>): void {
   };
   void run(); setInterval(() => void run(), polls[key].intervalMs);
 }
-renderAccount(shell, state.visitor); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
+paintAccount(); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
 every("committee", refreshCommittee); every("room", refreshRoom); every("pitch", refreshPitch);
 setInterval(() => { tickCountdowns(shell.discussion, nowMs()); tickRelative(shell.root, nowMs()); syncForm(); paintStale(); }, 1_000);
