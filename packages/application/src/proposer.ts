@@ -104,9 +104,11 @@ export class Proposer {
       record.state = "selfRejected"; record.reasons = ["body mismatch"]; await this.save(journal); return;
     }
     record.body = decoded.body; record.bodyHash = bodyHash(decoded.body);
-    const verdictsFrom = await this.deps.mirror.topicHeadSequence(this.config.topics.verdicts);
+    // The verdict cursor is saved before the envelope: after a crash between publishing and saving "published",
+    // the retry reuses it, so verdicts answering the first envelope still count. Agents ignore the duplicate envelope.
+    if (record.verdictsFrom === undefined) { record.verdictsFrom = await this.deps.mirror.topicHeadSequence(this.config.topics.verdicts); await this.save(journal); }
     await this.deps.ledger.publishProposal(proposalEnvelopeJson({ v: 1, pitchId: record.pitchId, scheduleId: record.scheduleId!, bodyHash: record.bodyHash, requestSeq: record.requestSeq }));
-    record.state = "published"; record.verdictsFrom = verdictsFrom; await this.save(journal);
+    record.state = "published"; await this.save(journal);
   }
 
   private async resolvePublished(journal: ProposerJournal, record: ProposalRecord, nowSec: bigint): Promise<void> {
