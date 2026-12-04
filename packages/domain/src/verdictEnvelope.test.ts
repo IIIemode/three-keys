@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_REASONS_JSON_BYTES } from "./verdict.js";
-import { canonicalVerdictPayload, envelopeFits } from "./verdictEnvelope.js";
+import { canonicalVerdictPayload, envelopeFits, parseVerdictEnvelope } from "./verdictEnvelope.js";
 
 describe("verdict envelope", () => {
   it("fits the largest legal verdict in one HCS message", () => {
@@ -12,4 +12,19 @@ describe("verdict envelope", () => {
     });
     expect(envelopeFits(payload, "a".repeat(128))).toBe(true);
   });
+});
+
+describe("parseVerdictEnvelope", () => {
+  const payload = { v: 1, agent: "claude", pitchId: "pitch-1234", scheduleId: "0.0.9", bodyHash: "a".repeat(64), vote: "no", reasons: ["PEG"], atMs: 1 };
+  const sig = "b".repeat(128);
+  it("accepts an exact envelope", () => expect(parseVerdictEnvelope({ payload, sig })).toEqual({ payload, sig }));
+  it.each([
+    ["an extra top-level key", { payload, sig, extra: 1 }],
+    ["an extra payload key", { payload: { ...payload, extra: 1 }, sig }],
+    ["a vote other than yes or no", { payload: { ...payload, vote: "maybe" }, sig }],
+    ["a signature that is not 128 hex chars", { payload, sig: "b".repeat(127) }],
+    ["a fractional atMs", { payload: { ...payload, atMs: 1.5 }, sig }],
+    ["non-string reasons", { payload: { ...payload, reasons: [1] }, sig }],
+    ["another envelope version", { payload: { ...payload, v: 2 }, sig }],
+  ])("rejects %s", (_name, value) => expect(parseVerdictEnvelope(value)).toBeNull());
 });

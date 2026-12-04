@@ -5,10 +5,11 @@ import { AsyncMutex } from "../store/asyncMutex.js";
 
 export type OpenAiCompatibleConfig = {
   baseUrl: string;
-  authHeaderName: string;
-  authHeaderValue: string;
+  authEnv: string;
+  authScheme: "Bearer" | "Key";
   model: string;
   maxTokens: number;
+  maxTokensParam: "max_tokens" | "max_completion_tokens";
   timeoutMs: number;
   llmDailyCapTotal: number;
   llmDailyCapPerVisitor: number;
@@ -29,7 +30,7 @@ function loadCounter(path: string): Counter {
 export class OpenAiCompatibleLlm implements LlmPort {
   private counter: Counter;
   private readonly mutex = new AsyncMutex();
-  constructor(private readonly config: OpenAiCompatibleConfig, private readonly request: typeof fetch = fetch, private readonly now: () => Date = () => new Date()) {
+  constructor(private readonly config: OpenAiCompatibleConfig, private readonly authValue: string, private readonly request: typeof fetch = fetch, private readonly now: () => Date = () => new Date(), private readonly log: (message: string) => void = () => {}) {
     if (!Number.isSafeInteger(config.maxTokens) || config.maxTokens < 8_000) throw new Error("maxTokens must be at least 8000");
     if (!Number.isSafeInteger(config.llmDailyCapTotal) || config.llmDailyCapTotal < 0 || !Number.isSafeInteger(config.llmDailyCapPerVisitor) || config.llmDailyCapPerVisitor < 0) throw new Error("LLM daily caps must be non-negative safe integers");
     this.counter = loadCounter(config.counterPath);
@@ -44,15 +45,18 @@ export class OpenAiCompatibleLlm implements LlmPort {
       await writeAtomicJson(this.config.counterPath, this.counter);
       return true;
     });
-    if (!allowed) return null;
+    if (!allowed) { this.safeLog("cap reached"); return null; }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
     try {
-      const response = await this.request(this.config.baseUrl, { method: "POST", headers: { "content-type": "application/json", [this.config.authHeaderName]: this.config.authHeaderValue }, body: JSON.stringify({ model: this.config.model, messages: [{ role: "system", content: input.system }, { role: "user", content: input.user }], max_tokens: this.config.maxTokens }), signal: controller.signal });
-      if (!response.ok) return null;
-      const body = await response.json() as { choices?: { message?: { content?: unknown } }[] };
+      const response = await this.request(this.config.baseUrl, { method: "POST", headers: { "content-type": "application/json", authorization: `${this.config.authScheme} ${this.authValue}` }, body: JSON.stringify({ model: this.config.model, messages: [{ role: "system", content: input.system }, { role: "user", content: input.user }], [this.config.maxTokensParam]: this.config.maxTokens }), signal: controller.signal });
+      if (!response.ok) { this.safeLog(`http ${response.status}`); return null; }
+      let body: { choices?: { message?: { content?: unknown } }[] };
+      try { body = await response.json() as { choices?: { message?: { content?: unknown } }[] }; } catch { this.safeLog("unparsable body"); return null; }
       const content = body.choices?.[0]?.message?.content;
-      return typeof content === "string" && content.trim() !== "" ? content : null;
-    } catch { return null; } finally { clearTimeout(timer); }
+      if (typeof content !== "string" || content.trim() === "") { this.safeLog("empty content"); return null; }
+      return content;
+    } catch (error) { this.safeLog(error instanceof DOMException && error.name === "AbortError" ? "timeout" : "network"); return null; } finally { clearTimeout(timer); }
   }
+  private safeLog(message: string): void { try { this.log(`llm ${message}`); } catch { /* logging cannot take down a signer */ } }
 }

@@ -66,6 +66,12 @@ describe("Proposer", () => {
     const tampered = harness({ ...emptyProposerJournal(), proposals: [{ ...published(body), state: "created" as const, body: { ...body, recipientEvmAddress: address("9") } }] });
     await tampered.proposer.tick(); expect(tampered.calls()).toContain("delete"); expect(tampered.calls()).not.toContain("publish"); expect(tampered.journal().proposals[0]!.state).toBe("selfRejected");
   });
+  it("records swapFailed when a body-mismatch deletion finds an already-executed reverted schedule", async () => {
+    const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [{ ...published(body), state: "created" as const, body: { ...body, recipientEvmAddress: address("9") } }] }, "SCHEDULE_ALREADY_EXECUTED");
+    h.mirror.scheduledInnerResult = async () => "CONTRACT_REVERT_EXECUTED";
+    await h.proposer.tick();
+    expect(h.calls()).toContain("delete"); expect(h.journal().proposals[0]).toMatchObject({ state: "swapFailed", outcome: "CONTRACT_REVERT_EXECUTED" });
+  });
   it("counts no verdicts received in separate ticks from its publication cursor", async () => {
     const body = built(); const h = harness({ ...emptyProposerJournal(), proposals: [published(body)] });
     // The fake honours the cursor like the mirror: a tick that tallies only newly read messages never sees both "no".

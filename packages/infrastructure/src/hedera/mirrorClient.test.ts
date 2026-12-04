@@ -30,7 +30,12 @@ describe("MirrorClient", () => {
     const client = new MirrorClient("https://mirror.example", request as typeof fetch);
     await expect(client.topicMessagesAfter("0.0.1", 6)).resolves.toMatchObject([{ sequenceNumber: 7, chunkTotal: 1 }, { sequenceNumber: 8, chunkTotal: 1 }]);
     await expect(client.topicMessage("0.0.1", 9)).resolves.toMatchObject({ sequenceNumber: 9, payerAccountId: "0.0.7" });
-    expect(seen[0]).toContain("sequencenumber=gt:6");
+    expect(seen[0]).toContain("sequencenumber=gte:7");
+  });
+  it("reads a topic from its first message with gte:1 (the live mirror answers 400 to sequencenumber=gt:0)", async () => {
+    const seen: string[] = []; const request = async (input: string | URL | Request) => { seen.push(String(input)); return response({ messages: [], links: { next: null } }); };
+    await new MirrorClient("https://mirror.example", request as typeof fetch).topicMessagesAfter("0.0.1", 0);
+    expect(seen[0]).toContain("sequencenumber=gte:1"); expect(seen[0]).not.toContain("gt:0");
   });
   it("reads a topic head in one descending-message request", async () => {
     let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ messages: [{ sequence_number: 41, consensus_timestamp: "1.0", payer_account_id: "0.0.7", message: "e30=" }] }); };
@@ -123,6 +128,12 @@ describe("MirrorClient", () => {
     const sdkTransactionId = new HederaProposerLedger(undefined as never, "0.0.8", undefined as never, "0.0.1", "0.0.2").newTransactionId();
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).transactionById(sdkTransactionId)).resolves.toEqual({ result: "SUCCESS", scheduleId: "0.0.11", consensusTimestamp: "100.2" });
     expect(sdkTransactionId).toContain("@"); expect(seen).toContain("/0.0.8-"); expect(seen).not.toContain("@");
+  });
+  it("reads the executed scheduled call result by the schedule execution timestamp", async () => {
+    const recorded = JSON.parse(readFileSync(new URL("./__fixtures__/executed-scheduled-transaction.json", import.meta.url), "utf8")); let seen = "";
+    const client = new MirrorClient("https://mirror.example", (async (input: string | URL | Request) => { seen = String(input); return response(recorded); }) as typeof fetch);
+    await expect(client.scheduledInnerResultAt("1796320178.114330947")).resolves.toBe("SUCCESS");
+    expect(seen).toContain("timestamp=1796320178.114330947");
   });
   it("accepts only accounts whose creating transaction id starts with the sponsor account", async () => {
     const request = async (input: string | URL | Request) => String(input).includes("/accounts/")

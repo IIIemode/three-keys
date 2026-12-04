@@ -224,7 +224,7 @@ export class MirrorClient implements MirrorPort {
 
   async topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]> {
     if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new Error("mirror topic cursor is invalid");
-    const messages = await this.pages(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gt:${afterSeq}&order=asc&limit=25`, "messages");
+    const messages = await this.pages(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gte:${afterSeq + 1}&order=asc&limit=25`, "messages");
     let previous = afterSeq;
     return messages.map((message) => {
       const parsed = topicMessage(message);
@@ -278,6 +278,17 @@ export class MirrorClient implements MirrorPort {
     if (transactions.length === 0) return null;
     const transaction = transactions[0]!;
     if (transaction.name !== "CONTRACTCALL" || transaction.scheduled !== true || typeof transaction.result !== "string") throw new Error("mirror scheduled transaction is invalid");
+    return transaction.result;
+  }
+
+  /** The schedule's executed timestamp identifies its scheduled inner transaction. */
+  async scheduledInnerResultAt(consensusTimestamp: string): Promise<string | null> {
+    if (!/^\d+\.\d{1,9}$/.test(consensusTimestamp)) throw new Error("mirror execution timestamp is invalid");
+    const { body } = await this.json(`/api/v1/transactions?timestamp=${encodeURIComponent(consensusTimestamp)}`);
+    const transactions = array(body.transactions, "transactions");
+    const transaction = transactions.find((item) => item.consensus_timestamp === consensusTimestamp && item.scheduled === true);
+    if (transaction === undefined) return null;
+    if (transaction.name !== "CONTRACTCALL" || typeof transaction.result !== "string") throw new Error("mirror scheduled transaction is invalid");
     return transaction.result;
   }
 

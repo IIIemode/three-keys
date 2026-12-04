@@ -1,0 +1,28 @@
+[Unit]
+Description=Three Keys %i agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=tk-%i
+WorkingDirectory=/opt/three-keys/app
+EnvironmentFile=/etc/three-keys/%i.llm.env
+ExecStart=/opt/three-keys/node/bin/node --experimental-transform-types --import /opt/three-keys/app/scripts/setup/ts-resolve.mjs /opt/three-keys/app/apps/agent/src/main.ts /opt/three-keys/app/deploy/agent-%i.json
+Restart=on-failure
+RestartSec=60
+MemoryMax=512M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/three-keys/%i
+ReadOnlyPaths=/etc/three-keys/keys/%i
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

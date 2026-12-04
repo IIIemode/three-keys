@@ -1,0 +1,55 @@
+{
+  "treasuryId": "0.0.11716692",
+  "proposerAccountId": "0.0.11597533",
+  "proposerPublicKey": "024fe22b1c40ea971b99cd27276af5e35fd013311679b30fbf4e477a09dec5aee6",
+  "parentEnsName": "threekeys.eth",
+  "topics": {
+    "requests": "0.0.11719239",
+    "proposals": "0.0.11719240",
+    "verdicts": "0.0.11719241"
+  },
+  "mirrorUrl": "https://testnet.mirrornode.hedera.com",
+  "ensRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
+  "ethereumPrimaryRpc": "https://ethereum-rpc.publicnode.com",
+  "ethereumBackupRpc": "https://eth.drpc.org",
+  "policy": {
+    "treasuryAccountId": "0.0.11716692",
+    "treasuryEvmAddress": "0x0000000000000000000000000000000000b2c854",
+    "routerEvmAddress": "0x0000000000000000000000000000000000004b40",
+    "whbarEvmAddress": "0x0000000000000000000000000000000000003ad2",
+    "tokenEvmAddress": {
+      "USDC": "0x0000000000000000000000000000000000001549",
+      "SAUCE": "0x0000000000000000000000000000000000120f46"
+    },
+    "swapSelector": "0x7ff36ab5",
+    "perPitchCapTinybar": "200000000",
+    "dailyCapTinybar": "2000000000",
+    "maxSlippageBps": 200,
+    "maxQuoteAgeMs": 60000,
+    "maxDeadlineWindowSec": 900,
+    "maxGas": "300000",
+    "maxTxFeeTinybar": "200000000",
+    "maxPegDeviationBps": 50,
+    "maxPegAgeMs": 120000,
+    "maxScheduleLifetimeSec": 600
+  },
+  "agent": "claude",
+  "dataDir": "/var/lib/three-keys/claude",
+  "keyPath": "/etc/three-keys/keys/claude/hedera.key",
+  "sepoliaKeyPath": "/etc/three-keys/keys/claude/sepolia.key",
+  "feeAccountId": "0.0.11719236",
+  "ens": {
+    "maxWritesPerDay": 150
+  },
+  "llm": {
+    "baseUrl": "https://fal.run/openrouter/router/openai/v1/chat/completions",
+    "authScheme": "Key",
+    "authEnv": "FAL_KEY",
+    "model": "anthropic/claude-sonnet-5.5",
+    "maxTokensParam": "max_tokens",
+    "maxTokens": 16000,
+    "timeoutMs": 120000,
+    "llmDailyCapTotal": 300,
+    "llmDailyCapPerVisitor": 5
+  }
+}

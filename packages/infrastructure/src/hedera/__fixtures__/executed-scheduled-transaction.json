@@ -1,0 +1,10 @@
+{
+  "transactions": [
+    {
+      "consensus_timestamp": "1796320178.114330947",
+      "name": "CONTRACTCALL",
+      "scheduled": true,
+      "result": "SUCCESS"
+    }
+  ]
+}

@@ -8,6 +8,7 @@ export * from "./llm/openAiCompatible.js";
 export * from "./saucerswap/dex.js";
 export * from "./uniswap/marketDesk.js";
 export * from "./ens/nameService.js";
+export * from "./ens/lastVerdictWriter.js";
 export * from "./store/fileDecisionStore.js";
 export * from "./store/fileOutstanding.js";
 export * from "./store/fileCursor.js";

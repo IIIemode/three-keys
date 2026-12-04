@@ -1,15 +1,18 @@
 import { lstat, readFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, createTestnetAgentClient, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
+import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
+import { EnsVerdictTopic } from "./ensVerdictQueue.js";
 
 export type AgentConfig = {
-  agent: string; dataDir: string; keyPath: string; feeAccountId: string;
+  agent: string; dataDir: string; keyPath: string; sepoliaKeyPath: string; feeAccountId: string;
   treasuryId: string; proposerAccountId: string; proposerPublicKey: string; parentEnsName: string;
   topics: { requests: string; proposals: string; verdicts: string };
   mirrorUrl: string; ensRpcUrl: string; ethereumPrimaryRpc: string; ethereumBackupRpc: string;
-  llm: { baseUrl: string; authHeaderName: string; authHeaderValue: string; model: string; maxTokens: number; timeoutMs: number; llmDailyCapTotal: number; llmDailyCapPerVisitor: number };
-  policy: PolicyConfig;
+  llm: { baseUrl: string; authEnv: string; authScheme: "Bearer" | "Key"; model: string; maxTokens: number; maxTokensParam: "max_tokens" | "max_completion_tokens"; timeoutMs: number; llmDailyCapTotal: number; llmDailyCapPerVisitor: number };
+  ens: { maxWritesPerDay?: number }; policy: PolicyConfig;
 };
 
 export type StartupDeps = { names: NameServicePort; mirror: MirrorPort; agentPublicKey: string; log: (message: string) => void };
@@ -28,6 +31,23 @@ export type AgentAdapters = {
   clock: () => ClockPort;
 };
 
+type ResolvableEnsWriter = { write(value: string): Promise<void>; resolve(): Promise<void> };
+type EnsWriterFactory = (agent: string, parentEnsName: string, keyText: string, rpcUrl: string) => ResolvableEnsWriter;
+
+/** ENS is an optional post-verdict mirror, resolved exactly once during startup. */
+export async function createEnsWriter(config: Pick<AgentConfig, "agent" | "parentEnsName" | "ensRpcUrl">, keyText: string, log: (message: string) => void = () => {}, factory: EnsWriterFactory = (agent, parentEnsName, key, rpcUrl) => new EnsLastVerdictWriter(agent, parentEnsName, key, rpcUrl)): Promise<ResolvableEnsWriter | null> {
+  try {
+    const writer = factory(config.agent, config.parentEnsName, keyText, config.ensRpcUrl);
+    await writer.resolve();
+    return writer;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    const kind = /key.*malformed/i.test(message) ? "key malformed" : /resolver.*missing/i.test(message) ? "resolver missing" : "rpc";
+    log(`ENS last-verdict disabled: ${kind}`);
+    return null;
+  }
+}
+
 function longZeroAddress(accountId: string): string | null {
   const match = /^0\.0\.([0-9]+)$/.exec(accountId);
   if (match === null) return null;
@@ -39,7 +59,7 @@ function sameCompressedPublicKey(left: string, right: string): boolean {
 }
 
 /** Startup gate deliberately runs before lock, polling or LLM construction. */
-export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "parentEnsName" | "treasuryId" | "topics" | "proposerPublicKey">, deps: StartupDeps): Promise<StartupResult> {
+export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "parentEnsName" | "treasuryId" | "topics" | "proposerPublicKey"> & { llm?: Pick<AgentConfig["llm"], "model"> }, deps: StartupDeps): Promise<StartupResult> {
   const errors = validatePolicyConfig(config.policy);
   if (errors.length > 0) { deps.log(`invalid policy config: ${errors.join(", ")}`); return { ok: false, reason: "policy" }; }
   const expectedTreasuryAddress = longZeroAddress(config.treasuryId);
@@ -55,6 +75,9 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
   if (ownMember[0]!.agentContext.trim() === "") {
     deps.log("agent ENS context is empty"); return { ok: false, reason: "context" };
   }
+  if (config.llm !== undefined && config.llm.model !== ownMember[0]!.model) {
+    deps.log("agent config model != ENS model"); return { ok: false, reason: "config" };
+  }
   if (committee.topics.requests !== config.topics.requests || committee.topics.proposals !== config.topics.proposals || committee.topics.verdicts !== config.topics.verdicts) {
     deps.log("ENS topics != agent config topics"); return { ok: false, reason: "topics" };
   }
@@ -69,8 +92,20 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
   return { ok: true, persona: ownMember[0]!.agentContext };
 }
 
-function parseConfig(raw: string): AgentConfig {
+export function parseConfig(raw: string): AgentConfig {
   const config = JSON.parse(raw) as AgentConfig;
+  const llm = config.llm as unknown as Record<string, unknown>;
+  const llmKeys = ["baseUrl", "authEnv", "authScheme", "model", "maxTokens", "maxTokensParam", "timeoutMs", "llmDailyCapTotal", "llmDailyCapPerVisitor"];
+  const badLlm = Object.keys(llm).find((field) => !llmKeys.includes(field));
+  if (badLlm !== undefined) throw new Error(`invalid llm field ${badLlm}`);
+  if (!/^[A-Z][A-Z0-9_]*$/.test(config.llm.authEnv)) throw new Error("invalid llm authEnv");
+  if (config.llm.authScheme !== "Bearer" && config.llm.authScheme !== "Key") throw new Error("invalid llm authScheme");
+  if (config.llm.maxTokensParam !== "max_tokens" && config.llm.maxTokensParam !== "max_completion_tokens") throw new Error("invalid llm maxTokensParam");
+  const ens = config.ens as unknown as Record<string, unknown>;
+  const badEns = Object.keys(ens).find((field) => field !== "maxWritesPerDay");
+  if (badEns !== undefined) throw new Error(`invalid ens field ${badEns}`);
+  const maxWritesPerDay = ens.maxWritesPerDay;
+  if (maxWritesPerDay !== undefined && (typeof maxWritesPerDay !== "number" || !Number.isSafeInteger(maxWritesPerDay) || maxWritesPerDay < 0)) throw new Error("invalid ens maxWritesPerDay");
   const policy = config.policy as PolicyConfig & Record<string, unknown>;
   for (const field of ["perPitchCapTinybar", "dailyCapTinybar", "maxGas", "maxTxFeeTinybar"] as const) policy[field] = BigInt(policy[field] as unknown as string | number) as never;
   return config;
@@ -87,9 +122,10 @@ export async function keyFileIsSafe(path: string): Promise<boolean> {
 }
 export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
-export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true): Promise<void> {
+/** One failed tick (mirror 429/5xx, RPC timeout) is logged and retried on the next tick; it never ends the worker. */
+export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true, log: (message: string) => void = () => {}): Promise<void> {
   while (shouldContinue()) {
-    await runOnce();
+    try { await runOnce(); } catch (error) { log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`); }
     if (shouldContinue()) await sleep(2_000);
   }
 }
@@ -128,37 +164,55 @@ export async function poll(config: Pick<AgentConfig, "topics">, mirror: Pick<Mir
 }
 
 export async function runAgent(configPath: string, log: (message: string) => void = console.log): Promise<void> {
-  const config = parseConfig(await readFile(configPath, "utf8"));
-  if (!await keyFileIsSafe(config.keyPath)) { log("agent key file permissions invalid"); process.exitCode = 1; return; }
-  const mirror = new MirrorClient(config.mirrorUrl);
-  const names = new EnsNameService(config.ensRpcUrl);
-  const keyText = await readFile(config.keyPath, "utf8");
-  const { client, key } = createTestnetAgentClient(config.feeAccountId, keyText);
-  const gate = await startup(config, { names, mirror, agentPublicKey: key.publicKey.toStringRaw(), log });
-  if (!gate.ok) { process.exitCode = 1; return; }
-  const lockPath = await acquireLock(config.dataDir, log);
-  const stop = (signal: NodeJS.Signals): void => {
-    void releaseLock(lockPath).then(() => process.exit(0)).catch(() => { log(`failed to remove worker lock on ${signal}`); process.exit(1); });
-  };
-  process.once("SIGINT", stop);
-  process.once("SIGTERM", stop);
-  const { deliberate, cursor } = composeAgent(config, gate, {
-    mirror: () => mirror, decoder: () => ({ decode: toScheduledSwapBody }),
-    dex: () => new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
-    market: () => new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
-    decisions: () => new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: () => new FileOutstanding(`${config.dataDir}/outstanding.json`),
-    llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }),
-    verdicts: () => new HederaVerdictTopic(client, config.topics.verdicts, key), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
-    cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => ({ nowMs: Date.now }),
-  }, log);
-  await pollLoop(
-    async () => { await poll(config, mirror, deliberate, cursor, log).catch((error: unknown) => log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`)); },
-    (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  );
+  let config: AgentConfig;
+  try { config = parseConfig(await readFile(configPath, "utf8")); } catch (error) { log(error instanceof Error ? error.message : "agent config invalid"); process.exit(1); }
+  if (!await keyFileIsSafe(config.keyPath) || !await keyFileIsSafe(config.sepoliaKeyPath)) { log("agent key file permissions invalid"); process.exit(1); }
+  const authValue = process.env[config.llm.authEnv];
+  if (authValue === undefined || authValue.trim() === "") { log(`LLM key environment variable ${config.llm.authEnv} is missing`); process.exit(1); }
+  let closeClient: (() => void) | undefined;
+  try {
+    const mirror = new MirrorClient(config.mirrorUrl);
+    const names = new EnsNameService(config.ensRpcUrl);
+    const keyText = await readFile(config.keyPath, "utf8");
+    const { client, key } = createTestnetAgentClient(config.feeAccountId, keyText);
+    closeClient = () => client.close();
+    const gate = await startup(config, { names, mirror, agentPublicKey: key.publicKey.toStringRaw(), log });
+    if (!gate.ok) { client.close(); process.exit(1); }
+    const ensWriter = await createEnsWriter(config, await readFile(config.sepoliaKeyPath, "utf8"), log);
+    const lockPath = await acquireLock(config.dataDir, log);
+    const stop = (signal: NodeJS.Signals): void => {
+      void releaseLock(lockPath).then(() => process.exit(0)).catch(() => { log(`failed to remove worker lock on ${signal}`); process.exit(1); });
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    const { deliberate, cursor } = composeAgent(config, gate, {
+      mirror: () => mirror, decoder: () => ({ decode: toScheduledSwapBody }),
+      dex: () => new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
+      market: () => new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc),
+      decisions: () => new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: () => new FileOutstanding(`${config.dataDir}/outstanding.json`),
+      llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }, authValue, fetch, () => new Date(), log),
+      verdicts: () => new EnsVerdictTopic(new HederaVerdictTopic(client, config.topics.verdicts, key), ensWriter, config.ens.maxWritesPerDay ?? 150, log), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
+      cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => ({ nowMs: Date.now }),
+    }, log);
+    await pollLoop(
+      () => poll(config, mirror, deliberate, cursor, log),
+      (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      () => true,
+      log,
+    );
+  } catch (error) {
+    log(error instanceof Error ? error.message : "agent failed");
+    try { closeClient?.(); } catch { /* process termination is still required */ }
+    process.exit(1);
+  }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const configPath = process.argv[2];
-  if (configPath === undefined) { console.error("usage: agent <config.json>"); process.exitCode = 1; }
-  else void runAgent(configPath).catch(() => { console.error("agent failed"); process.exitCode = 1; });
+  const probe = process.argv[3] === "--probe-llm";
+  if (configPath === undefined || (process.argv[3] !== undefined && !probe)) { console.error("usage: agent <config.json> [--probe-llm]"); process.exit(1); }
+  else if (probe) void (async () => {
+    try { const config = parseConfig(await readFile(configPath, "utf8")); const value = process.env[config.llm.authEnv]; if (value === undefined || value.trim() === "") throw new Error(`LLM key environment variable ${config.llm.authEnv} is missing`); const llm = new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }, value, fetch, () => new Date(), console.error); const response = await llm.complete({ system: "Reply with one short sentence.", user: "probe", visitorId: "llm-probe" }); if (response === null) throw new Error("llm probe failed"); console.log(`llm probe ok (${response.length} chars)`); } catch (error) { console.error(error instanceof Error ? error.message : "llm probe failed"); process.exitCode = 1; }
+  })();
+  else void runAgent(configPath).catch((error: unknown) => { console.error(error instanceof Error ? error.message : "agent failed"); process.exit(1); });
 }
