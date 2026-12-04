@@ -45,7 +45,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 ## 4. Keys, hosts and accounts (security model)
 
-- **Treasury:** account key `ThresholdKey(2, [A, B, C])`, no owner key ("not even the owner can move it alone"). Setup (run once with all three keys available) creates it with `maxAutomaticTokenAssociations = -1`, associates USDC and SAUCE (`TokenAssociate` is not schedulable [verified]) and funds it with testnet HBAR for amounts plus gas.
+- **Treasury:** account key `ThresholdKey(2, [A, B, C])`, no owner key ("not even the owner can move it alone"). Setup (run once with all three keys available: `spikes/s1/setup.mjs`, 03.12; `scripts/setup` then takes this treasury as given and only verifies its key) creates it with `maxAutomaticTokenAssociations = -1`, associates USDC and SAUCE (`TokenAssociate` is not schedulable [verified]) and funds it with testnet HBAR for amounts plus gas.
 - **Agents:** three keys, three LLM vendors (Anthropic Claude, OpenAI GPT, Google Gemini). Transport: GPT via the OpenAI API; Claude and Gemini via the fal.ai OpenRouter gateway (OpenAI-compatible `POST https://fal.run/openrouter/router/openai/v1/chat/completions`, header `Authorization: Key ...`, models `anthropic/claude-sonnet-5.5` and `google/gemini-4-argon`, upstream providers Anthropic and Google) [verified 02.12]. The models and their labs stay distinct, so vendor diversity holds; README names the gateway as one more trust point. API keys live in root-only env files on the server, never in the repo. Local dev and tests use LLM stubs; live calls only on the server. Workers run as **three separate OS users** on one server with key files readable only by their user; signing is a small function inside each worker that accepts only a decoded, policy-valid body. Stretch: one worker on a second host. README states plainly: diversity protects against model failure, not against host compromise.
 - **Proposer:** operator key for onboarding, ScheduleCreate, topic `proposals`, schedule admin (delete). It cannot move treasury funds. Invariant test: no backend code path loads A, B or C.
 - **Owner:** ENS root roles only. Testnet only, keys never printed or committed, `.env.example` with names.
@@ -88,7 +88,7 @@ packages/infrastructure  hedera (@hiero-ledger/sdk), mirror node, saucerswap V1 
 apps/web                 node:http pitch room + API (not Next.js), with a Vite-built browser client; HTTP handlers read only background
                          snapshots; released separately from the agent tree (/opt/three-keys/web)
 apps/agent               one worker binary, three instances by config (vendor, persona, key file path)
-scripts/setup            treasury, keys, topics, associations, ENS names and roles + negative checks (idempotent)
+scripts/setup            agent fee accounts, topics, ENS names and roles + negative checks (idempotent); the treasury and its associations come from spikes/s1/setup.mjs (run once)
 ```
 
 - No custom Solidity. Agent Kit 4.2 not used (no scheduled ContractExecute or threshold tools [verified]); SDK directly.
