@@ -125,14 +125,18 @@ describe("RoomIndexer verdicts", () => {
     await indexer.tick();
     expect(asked).toEqual(["0.0.999"]); expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("1581000000");
   });
-  it("keeps reading topics when the debit scan fails, and counts an executed swap once next to its own debit", async () => {
-    const w = await proposedWorld(); let fail = true;
-    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => "SUCCESS" }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => { if (fail) throw new Error("mirror 503"); return [{ atSec: NOW / 1000 - 30, tinybar: 120_000_000n }]; }, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
-    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` }));
-    await indexer.tick(); expect(indexer.polledAt()).toBe(NOW);
-    fail = false; w.clock.value = NOW + 31_000; await indexer.tick();
+  it("never stamps a stale treasury figure as fresh, and counts an executed swap once next to its own debit", async () => {
+    const w = await proposedWorld(); let fail = false; let debit = 0n;
+    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => "SUCCESS" }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => { if (fail) throw new Error("mirror 503"); return debit === 0n ? [] : [{ atSec: NOW / 1000 - 30, tinybar: debit }]; }, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
+    await indexer.tick(); const open = BigInt(indexer.snapshot().limits.treasurySpentTodayTinybar);
+    expect(open).toBeGreaterThan(0n);
+    // executed in the next tick: the open value leaves, its own debit (swap plus fee) takes its place in the same tick
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); debit = open + 20_000_000n; w.clock.value = NOW + 3_000; await indexer.tick();
     expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
-    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("120000000");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe((open + 20_000_000n).toString());
+    fail = true; w.clock.value = NOW + 6_000;
+    await expect(indexer.tick()).rejects.toThrow("mirror 503");
+    expect(indexer.polledAt()).toBe(NOW + 3_000);
   });
   it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
     const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];
