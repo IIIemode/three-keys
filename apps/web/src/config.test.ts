@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadProposerFacts, parseConfig, quotaExemptions } from "./config.js";
+import { loadProposerFacts, parseConfig, quotaExemptions, requestAgeSec, type ProposerFacts } from "./config.js";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const committed = async () => JSON.parse(await readFile(`${root}deploy/web.json`, "utf8")) as Record<string, unknown>;
@@ -77,5 +77,13 @@ describe("quota exemptions", () => {
   it("ships an empty example and points the committed config at a path outside the repository", async () => {
     expect(JSON.parse(await readFile(`${root}deploy/web-quota-exempt.example.json`, "utf8"))).toEqual({ addresses: [] });
     expect((await committed()).quotaExemptPath).toBe("/etc/three-keys/web-quota-exempt.json");
+  });
+});
+
+describe("request age", () => {
+  const facts = (maxRequestAgeSec: number) => ({ limits: { maxRequestAgeSec } }) as unknown as ProposerFacts;
+  it("is the proposer's value, and the web refuses to start when its own copy differs, so the room never misstates the queue", () => {
+    expect(requestAgeSec({ maxRequestAgeSec: 300 }, facts(300))).toBe(300);
+    expect(() => requestAgeSec({ maxRequestAgeSec: 300 }, facts(600))).toThrow(/maxRequestAgeSec differs/);
   });
 });

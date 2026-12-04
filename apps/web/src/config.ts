@@ -77,3 +77,9 @@ export async function loadProposerFacts(path: string, root: string): Promise<Pro
     tokens: [{ symbol: "USDC", tokenId: tokenId(file.policy?.tokenEvmAddress?.USDC) }, { symbol: "SAUCE", tokenId: tokenId(file.policy?.tokenEvmAddress?.SAUCE) }],
   };
 }
+
+/** The request age the room states use; the web refuses to start when its own copy differs from the proposer's, whose queue it describes. */
+export function requestAgeSec(config: Pick<WebConfig, "maxRequestAgeSec">, facts: ProposerFacts): number {
+  if (config.maxRequestAgeSec !== facts.limits.maxRequestAgeSec) throw new Error(`maxRequestAgeSec differs: web ${config.maxRequestAgeSec} s, proposer ${facts.limits.maxRequestAgeSec} s`);
+  return facts.limits.maxRequestAgeSec;
+}

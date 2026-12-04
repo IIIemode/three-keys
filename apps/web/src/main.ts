@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CommitteeWatcher, HealthMonitor, MarketWatcher, Onboarding, Relay, RoomIndexer, ServiceError, SlidingWindowLimiter, SponsorAccountCounts } from "@three-keys/application";
 import { EnsNameService, FileIpLimitStore, FileVisitorStore, HederaRelayLedger, HederaSponsorLedger, HederaVerdictVerifier, HmacChallenges, keyFileIsSafe, MirrorClient, MirrorError, SdkRelayDecoder, UniswapMarketDesk } from "@three-keys/infrastructure";
 import { createApp } from "./app.js";
-import { loadProposerFacts, parseConfig, quotaExemptions, type WebConfig } from "./config.js";
+import { loadProposerFacts, parseConfig, quotaExemptions, requestAgeSec, type WebConfig } from "./config.js";
 
 const root = join(fileURLToPath(new URL("../../..", import.meta.url)));
 const clock = { nowMs: Date.now };
@@ -41,7 +41,7 @@ export async function start(config: WebConfig): Promise<Server> {
 
   const watcher = new CommitteeWatcher({ names: [new EnsNameService(config.ensRpcUrl), new EnsNameService(config.ensBackupRpcUrl)], mirror, parentName: config.parentEnsName, nowMs: clock.nowMs });
   const matchedCommittee = () => { const watched = watcher.snapshot(); return watched.matched ? watched.committee : null; };
-  const indexer = new RoomIndexer({ mirror, outcomes: mirror, verifier, committee: () => matchedCommittee()?.members ?? null, topics: () => matchedCommittee()?.topics ?? null, treasuryAccountId: () => watcher.snapshot().committee?.treasuryAccountId ?? null, treasuryDebits: (id, nowSec) => mirror.treasuryDebitsLast24h(id, nowSec), nowMs: clock.nowMs, maxRequestAgeSec: config.maxRequestAgeSec, limits: { ...facts.limits, minPitchTinybar: BigInt(config.pitchMinTinybar), maxPitchTinybar: BigInt(config.pitchMaxTinybar) }, log: (scheduleId, cause) => console.error(roomScheduleFailure(scheduleId, cause)) });
+  const indexer = new RoomIndexer({ mirror, outcomes: mirror, verifier, committee: () => matchedCommittee()?.members ?? null, topics: () => matchedCommittee()?.topics ?? null, treasuryAccountId: () => watcher.snapshot().committee?.treasuryAccountId ?? null, treasuryDebits: (id, nowSec) => mirror.treasuryDebitsLast24h(id, nowSec), nowMs: clock.nowMs, maxRequestAgeSec: requestAgeSec(config, facts), limits: { ...facts.limits, minPitchTinybar: BigInt(config.pitchMinTinybar), maxPitchTinybar: BigInt(config.pitchMaxTinybar) }, log: (scheduleId, cause) => console.error(roomScheduleFailure(scheduleId, cause)) });
   const health = new HealthMonitor({ mirror, watcher, verifier, nowMs: clock.nowMs, mirrorPolledAt: () => indexer.polledAt(), sponsorAccountId: config.sponsorAccountId, operatorAccountId: config.operatorAccountId, heartbeatMaxAgeSec: config.heartbeatMaxAgeSec, sponsorMinHbar: config.sponsorMinHbar, operatorMinHbar: config.operatorMinHbar, feeAccountMinHbar: config.feeAccountMinHbar, pitchMaxTinybar: BigInt(config.pitchMaxTinybar) });
   const market = new MarketWatcher({ holdings: mirror, market: new UniswapMarketDesk(config.ethereumPrimaryRpc, config.ethereumBackupRpc), treasuryAccountId: () => watcher.snapshot().committee?.treasuryAccountId ?? null, tokens: facts.tokens, maxPegDeviationBps: facts.maxPegDeviationBps, nowMs: clock.nowMs });
   const accounts = new SponsorAccountCounts({ mirror, clock, sponsorAccountId: config.sponsorAccountId });
