@@ -5,7 +5,8 @@ import { bodyHash, canonicalVerdictPayload, proposalEnvelopeJson, type PegReadin
 import { HederaProposerLedger, toScheduledSwapBody } from "@three-keys/infrastructure";
 import { describe, expect, it } from "vitest";
 
-const requireFromSdk = createRequire(new URL("../../../packages/infrastructure/src/index.ts", import.meta.url));
+// proto is a dependency of the SDK, not of the workspace: resolve it next to the SDK, as the infrastructure tests do.
+const requireFromSdk = createRequire(createRequire(new URL("../../../packages/infrastructure/src/index.ts", import.meta.url)).resolve("@hiero-ledger/sdk"));
 const { proto } = requireFromSdk("@hiero-ledger/proto") as { proto: any };
 
 const topics = { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3" };
