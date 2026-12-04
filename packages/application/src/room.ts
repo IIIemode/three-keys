@@ -50,6 +50,8 @@ export class RoomIndexer {
   constructor(private readonly deps: {
     mirror: MirrorPort; outcomes: ScheduleOutcomePort; verifier: VerdictVerifierPort; committee: () => CommitteeMember[] | null;
     topics: () => { requests: string; proposals: string; verdicts: string } | null; treasuryAccountId: () => string | null; treasuryDebits: (treasuryId: string, nowSec: bigint) => Promise<TreasuryDebit[]>; nowMs: () => number; maxRequestAgeSec: number; limits: RoomLimitConfig;
+    /** One line per failed schedule refresh; the caller decides how much of the cause is safe to print. */
+    log?: (scheduleId: string, cause: unknown) => void;
   }) {}
 
   /** Time of the last tick that read all three topics, for the mirror health check. */
@@ -167,7 +169,7 @@ export class RoomIndexer {
         else if (schedule.expirationSec !== null && Number(schedule.expirationSec) + EXPIRY_GRACE_SEC < nowSec) pitch.state = "expired";
         // Two no votes are not a deletion: the schedule stays open, and stays polled, until the mirror node says it is deleted.
         else pitch.state = counted.outcome === "rejected" ? "rejecting" : "deliberating";
-      } catch { /* keep the last known state; the next tick retries this pitch */ }
+      } catch (cause) { this.deps.log?.(pitch.scheduleId!, cause); /* keep the last known state; the next tick retries this pitch */ }
     }
   }
 }
