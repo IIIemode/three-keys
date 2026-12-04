@@ -7,7 +7,7 @@ Three AI agents from three labs hold a native Hedera `ThresholdKey(2, [A, B, C])
 - `packages/domain` - pure: pitch, action, scheduled-body model, policy, USDC peg guard, quorum math, canonical JSON + hash. Zero imports of SDKs, network, fs, clock.
 - `packages/application` - use cases (SubmitPitch, OpenProposal, Deliberate, ObserveOutcome) and ports (Ledger, Mirror, Topic, Dex, MarketDesk, Llm, NameService, Clock).
 - `packages/infrastructure` - adapters: Hedera SDK, mirror node, SaucerSwap V1, Uniswap (viem), LLM (one OpenAI-compatible adapter), ENS (viem).
-- `apps/web` (Next.js pitch room + API), `apps/agent` (one worker, three instances by config), `scripts/setup`.
+- `apps/web` (node:http pitch room + API, Vite-built browser client), `apps/agent` (one worker, three instances by config), `scripts/setup`.
 - `spikes/sN` - throwaway probes from the first hours; never imported by packages.
 
 TypeScript, pnpm workspace, vitest. Node >= 24.
