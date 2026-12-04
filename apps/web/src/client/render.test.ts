@@ -218,11 +218,11 @@ describe("committee cards", () => {
     renderCommittee(shell, roleView(), { nowMs: NOW }); const chip = cards()[0]!.querySelector(".chip")!; tickRelative(shell.root, NOW + 48 * 60_000);
     expect(cards()[0]!.querySelector(".chip")).toBe(chip); expect(chip.textContent).toBe("Yes · 1 h ago");
   });
-  it("ends every card with its ENS, Hedera account and resolver links, which the stylesheet pins to the bottom with margin-top: auto", () => {
+  it("ends every card with its verdict line and then its ENS, Hedera account and resolver links, which the stylesheet pins to the bottom with margin-top: auto", () => {
     renderCommittee(shell, roleView(roleMembers.map((item) => ({ ...item, resolver: "0x00000000000000000000000000000000000000aa" }))));
-    for (const card of cards()) { const last = card.lastElementChild!; expect(last.classList.contains("refs")).toBe(true); expect([...last.querySelectorAll("a")].map((node) => node.textContent)).toEqual(["ENS", "Hedera account", "resolver"]); }
+    for (const card of cards()) { const last = card.lastElementChild!; expect(last.classList.contains("refs")).toBe(true); expect(last.previousElementSibling!.classList.contains("verdict-line")).toBe(true); expect([...last.querySelectorAll("a")].map((node) => node.textContent)).toEqual(["ENS", "Hedera account", "resolver"]); }
     const css = readFileSync(`${process.cwd()}/apps/web/public/app.css`, "utf8");
-    expect(css).toMatch(/\.card\.member \{[^}]*display: flex;[^}]*flex-direction: column/); expect(css).toMatch(/\.card\.member \.refs \{[^}]*margin-top: auto/);
+    expect(css).toMatch(/\.card\.member \{[^}]*display: flex;[^}]*flex-direction: column/); expect(css).toMatch(/\.card\.member \.verdict-line \{[^}]*margin-top: auto/);
   });
 });
 
