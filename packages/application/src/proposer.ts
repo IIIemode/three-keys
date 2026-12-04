@@ -7,6 +7,7 @@ export type ProposerConfig = {
   policy: PolicyConfig; minPitchTinybar: bigint; dailyCapTinybar: bigint;
   maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number;
   extraAllowedPayers: string[];
+  visitorSponsorAccountIds?: string[]; maxSchedulesPerHour?: number;
   llmDailyCapPerVisitor: number; llmDailyCapTotal: number;
   proposerSlippageBps: number; gas: bigint; innerMaxFeeTinybar: bigint; scheduleLifetimeSec: number; maxRequestAgeSec: number;
 };
@@ -44,11 +45,12 @@ function sameBuiltBody(left: ScheduledSwapBody, right: ScheduledSwapBody): boole
 }
 /** Durable, single-flight proposer state machine. Every external unreadable value throws and is retried next tick. */
 export class Proposer {
-  private readonly config: ProposerConfig;
+  private readonly config: ProposerConfig & { visitorSponsorAccountIds: string[]; maxSchedulesPerHour: number };
   private readonly log: (message: string) => void;
   constructor(config: ProposerConfig, private readonly deps: ProposerDeps) {
     this.config = {
       ...config,
+      visitorSponsorAccountIds: config.visitorSponsorAccountIds ?? [], maxSchedulesPerHour: config.maxSchedulesPerHour ?? Number.MAX_SAFE_INTEGER,
       policy: {
         ...config.policy,
         treasuryEvmAddress: config.policy.treasuryEvmAddress.toLowerCase(), routerEvmAddress: config.policy.routerEvmAddress.toLowerCase(),
@@ -158,9 +160,11 @@ export class Proposer {
       if (parsed.amountTinybar < this.config.minPitchTinybar) { this.skip(journal, sequence, "below minimum"); changed = true; continue; }
       if (parsed.amountTinybar > this.config.policy.perPitchCapTinybar) { this.skip(journal, sequence, "per-pitch cap"); changed = true; continue; }
       if (!this.config.extraAllowedPayers.includes(message.payerAccountId) && !journal.sponsoredPayers.includes(message.payerAccountId)) {
-        if (!await this.deps.mirror.payerWasCreatedBy(message.payerAccountId, this.config.proposerAccountId)) { this.skip(journal, sequence, "unsponsored payer"); changed = true; continue; }
+        const sponsors = [this.config.proposerAccountId, ...this.config.visitorSponsorAccountIds];
+        if (!(await Promise.all(sponsors.map((sponsor) => this.deps.mirror.payerWasCreatedBy(message.payerAccountId, sponsor)))).some(Boolean)) { this.skip(journal, sequence, "unsponsored payer"); changed = true; continue; }
         journal.sponsoredPayers.push(message.payerAccountId); changed = true;
       }
+      if (journal.proposals.filter((proposal) => proposal.createdAtMs >= tickNowMs - 3_600_000).length >= this.config.maxSchedulesPerHour) { if (changed) await this.save(journal); return; }
       const since = tickNowMs - 86_400_000;
       if (journal.proposals.filter((proposal) => proposal.createdAtMs >= since).length >= this.config.maxSchedulesPerDay) { this.skip(journal, sequence, "schedule budget"); changed = true; continue; }
       if (journal.proposals.filter((proposal) => proposal.requestPayer === message.payerAccountId && proposal.createdAtMs >= since).length >= this.config.maxProposalsPerPayerPerDay) { this.skip(journal, sequence, "payer budget"); changed = true; continue; }

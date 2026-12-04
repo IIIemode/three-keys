@@ -11,7 +11,7 @@ function longZeroAddress(id: string): string | null { const match = /^0\.0\.([0-
 function sameKey(left: string, right: string): boolean { return /^(02|03)[0-9a-f]{64}$/i.test(left) && left.toLowerCase() === right.toLowerCase(); }
 
 export function proposerParametersValid(config: ProposerConfig): boolean {
-  return Number.isInteger(config.proposerSlippageBps) && config.proposerSlippageBps >= 0 && config.proposerSlippageBps < config.policy.maxSlippageBps && config.gas <= config.policy.maxGas && config.innerMaxFeeTinybar >= 100_000_000n && config.innerMaxFeeTinybar <= config.policy.maxTxFeeTinybar && config.scheduleLifetimeSec + 30 <= config.policy.maxScheduleLifetimeSec && config.scheduleLifetimeSec + 90 <= config.policy.maxDeadlineWindowSec && config.dailyCapTinybar === config.policy.dailyCapTinybar && config.dailyCapTinybar >= 10n * config.policy.perPitchCapTinybar && config.maxProposalsPerPayerPerDay <= config.llmDailyCapPerVisitor && config.maxSchedulesPerDay <= config.llmDailyCapTotal;
+  return Number.isInteger(config.proposerSlippageBps) && config.proposerSlippageBps >= 0 && config.proposerSlippageBps < config.policy.maxSlippageBps && config.gas <= config.policy.maxGas && config.innerMaxFeeTinybar >= 100_000_000n && config.innerMaxFeeTinybar <= config.policy.maxTxFeeTinybar && config.scheduleLifetimeSec + 30 <= config.policy.maxScheduleLifetimeSec && config.scheduleLifetimeSec + 90 <= config.policy.maxDeadlineWindowSec && config.dailyCapTinybar === config.policy.dailyCapTinybar && config.dailyCapTinybar >= 10n * config.policy.perPitchCapTinybar && config.maxProposalsPerPayerPerDay <= config.llmDailyCapPerVisitor && config.maxSchedulesPerDay <= config.llmDailyCapTotal && typeof config.maxSchedulesPerHour === "number" && Number.isSafeInteger(config.maxSchedulesPerHour) && config.maxSchedulesPerHour >= 1 && Array.isArray(config.visitorSponsorAccountIds) && config.visitorSponsorAccountIds.every((id) => /^0\.0\.[0-9]+$/.test(id));
 }
 
 export async function startup(config: ProposerConfig, deps: StartupDeps): Promise<StartupResult> {
@@ -38,6 +38,8 @@ function parseConfig(raw: string): RuntimeConfig {
   for (const key of ["minPitchTinybar", "dailyCapTinybar", "gas", "innerMaxFeeTinybar"] as const) config[key] = BigInt(config[key] as unknown as string) as never;
   for (const key of ["treasuryEvmAddress", "routerEvmAddress", "swapSelector", "whbarEvmAddress"] as const) policy[key] = String(policy[key]).toLowerCase() as never;
   policy.tokenEvmAddress = { USDC: String(policy.tokenEvmAddress.USDC).toLowerCase(), SAUCE: String(policy.tokenEvmAddress.SAUCE).toLowerCase() };
+  if (!Array.isArray(config.visitorSponsorAccountIds) || !config.visitorSponsorAccountIds.every((id) => typeof id === "string" && /^0\.0\.[0-9]+$/.test(id))) throw new Error("invalid visitorSponsorAccountIds");
+  if (typeof config.maxSchedulesPerHour !== "number" || !Number.isSafeInteger(config.maxSchedulesPerHour) || config.maxSchedulesPerHour < 1) throw new Error("invalid maxSchedulesPerHour");
   return config;
 }
 export async function initializeJournal(journal: ProposerJournalPort, mirror: MirrorPort, config: ProposerConfig): Promise<void> {
