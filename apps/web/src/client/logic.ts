@@ -195,14 +195,14 @@ export function filterPitches(pitches: readonly RoomPitch[], filter: FeedFilter)
   return pitches.filter((pitch) => filter === "all" || (filter === "executed" ? pitch.state === "executed" : filter === "rejected" ? pitch.state === "rejected" : pitch.state !== "executed" && pitch.state !== "rejected"));
 }
 
-export const FULL_CARDS = 5; export const ROWS_STEP = 10;
+export const FULL_CARDS = 4; export const ROWS_STEP = 10;
 export type FeedLayout = { pinned: RoomPitch | null; cards: RoomPitch[]; rows: RoomPitch[]; hiddenRows: number };
-/** The open pitch pinned whatever the filter says, then the newest five filtered pitches as cards, then compact rows, `rows` of them visible. Input is newest first. */
+/** The open pitch pinned whatever the filter says, then the newest filtered pitches as cards so that four full cards fill one row with the pinned one, then compact rows, `rows` of them visible. Input is newest first. */
 export function feedLayout(pitches: readonly RoomPitch[], filter: FeedFilter, rows: number): FeedLayout {
   const pinned = pitches.find((pitch) => !isFinal(pitch.state)) ?? null;
   const rest = filterPitches(pitches, filter).filter((pitch) => pitch !== pinned);
-  const compact = rest.slice(FULL_CARDS);
-  return { pinned, cards: rest.slice(0, FULL_CARDS), rows: compact.slice(0, rows), hiddenRows: Math.max(0, compact.length - rows) };
+  const full = FULL_CARDS - (pinned === null ? 0 : 1); const compact = rest.slice(full);
+  return { pinned, cards: rest.slice(0, full), rows: compact.slice(0, rows), hiddenRows: Math.max(0, compact.length - rows) };
 }
 
 export const shortState: Record<RoomPitch["state"], string> = {

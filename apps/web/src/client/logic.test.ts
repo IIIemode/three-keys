@@ -194,11 +194,11 @@ describe("pitch list", () => {
     expect(feedLayout(many(3), "all", 10).pinned).toBeNull();
   });
   it("shows five full cards, then rows ten at a time, counting what is still hidden", () => {
-    const layout = feedLayout(many(30), "all", 10); expect(layout.cards).toHaveLength(5); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(15);
-    expect(layout.rows[0]!.pitchId).toBe("pitch-many0005"); expect(feedLayout(many(30), "all", 20).hiddenRows).toBe(5); expect(feedLayout(many(30), "all", 30)).toMatchObject({ rows: expect.any(Array), hiddenRows: 0 });
+    const layout = feedLayout(many(30), "all", 10); expect(layout.cards).toHaveLength(4); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(16);
+    expect(layout.rows[0]!.pitchId).toBe("pitch-many0004"); expect(feedLayout(many(30), "all", 20).hiddenRows).toBe(6); expect(feedLayout(many(30), "all", 30)).toMatchObject({ rows: expect.any(Array), hiddenRows: 0 });
   });
   it("counts the pinned pitch out of the cards, so 20 pitches with one open show 5 cards and 14 compact entries", () => {
-    const layout = feedLayout([pitch({ pitchId: "pitch-open00002", state: "deliberating" }), ...many(19)], "all", 10); expect(layout.cards).toHaveLength(5); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(4);
+    const layout = feedLayout([pitch({ pitchId: "pitch-open00002", state: "deliberating" }), ...many(19)], "all", 10); expect(layout.cards).toHaveLength(3); expect(layout.rows).toHaveLength(10); expect(layout.hiddenRows).toBe(6);
   });
   it("writes votes in one format: yes then no", () => {
     const v = (vote: "yes" | "no") => ({ vote }) as never;

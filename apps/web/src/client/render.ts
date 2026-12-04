@@ -227,9 +227,14 @@ export function renderFeed(panel: HTMLElement, pitches: RoomPitch[], selected: s
   }
   panel.append(bar);
   const layout = feedLayout(pitches, filter, options.rows ?? 10);
-  if (layout.pinned !== null) { const pinned = el("div", "grid cards pinned"); pinned.append(feedCard(layout.pinned, selected, onOpen, true)); panel.append(pinned); }
+  /* The pinned card shares the grid with the newest cards, so together they fill one row (feedLayout keeps the total at FULL_CARDS). */
+  if (layout.pinned !== null || layout.cards.length > 0) {
+    const grid = el("div", "grid cards");
+    if (layout.pinned !== null) { const card = feedCard(layout.pinned, selected, onOpen, true); card.classList.add("pinned"); grid.append(card); }
+    for (const pitch of layout.cards) grid.append(feedCard(pitch, selected, onOpen, false));
+    panel.append(grid);
+  }
   if (layout.cards.length === 0 && layout.rows.length === 0) panel.append(el("p", "muted", emptyFilterText[filter]));
-  if (layout.cards.length > 0) { const grid = el("div", "grid cards"); for (const pitch of layout.cards) grid.append(feedCard(pitch, selected, onOpen, false)); panel.append(grid); }
   if (layout.rows.length > 0) { const list = el("div", "feed-rows"); for (const pitch of layout.rows) list.append(feedRow(pitch, selected, onOpen, nowMs)); panel.append(list); }
   if (layout.hiddenRows > 0) { const more = el("button", "secondary small more", "Show more"); more.type = "button"; more.dataset.key = "more"; more.onclick = () => options.onMore?.(); panel.append(more); }
   if (focused !== undefined) [...panel.querySelectorAll<HTMLElement>("[data-key]")].find((node) => node.dataset.key === focused)?.focus();

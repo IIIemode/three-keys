@@ -119,7 +119,6 @@ button.small[aria-pressed="true"] { border-color: var(--accent); color: var(--ac
 .hint.warn { color: var(--warn); }
 /* pitch list */
 .filters { margin-bottom: 14px; }
-.pinned { margin-bottom: 14px; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .badge.open-now { color: var(--accent); background: rgba(90, 169, 255, 0.12); }
 .feed-rows { display: grid; gap: 6px; margin-top: 14px; }
