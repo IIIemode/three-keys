@@ -71,7 +71,7 @@ async function refreshCommittee(): Promise<void> {
 async function refreshRoom(): Promise<void> {
   const [room, stats] = await Promise.all([api<RoomSnapshot>("/api/room"), api<StatsView>("/api/stats")]);
   state.room = room; state.stats = stats;
-  draw("limits", room.limits, () => renderLimits(shell, room.limits)); draw("counters", stats, () => renderCounters(shell, stats)); paintFeed(); syncForm(); paintPitch();
+  draw("limits", room.limits, () => renderLimits(shell, room.limits, nowMs())); draw("counters", stats, () => renderCounters(shell, stats)); paintFeed(); syncForm(); paintPitch();
 }
 async function refreshPitch(): Promise<void> {
   const id = state.pitchId; if (id === null || (state.pitch !== null && isFinal(state.pitch.state))) return;
@@ -125,6 +125,6 @@ function every(key: keyof typeof polls, cycle: () => Promise<void>): void {
   };
   void run(); setInterval(() => void run(), polls[key].intervalMs);
 }
-paintAccount(); renderLimits(shell, null); renderCounters(shell, null); syncForm(); paintPitch();
+paintAccount(); renderLimits(shell, null, nowMs()); renderCounters(shell, null); syncForm(); paintPitch();
 every("committee", refreshCommittee); every("room", refreshRoom); every("pitch", refreshPitch);
 setInterval(() => { tickCountdowns(shell.discussion, nowMs()); tickRelative(shell.root, nowMs()); syncForm(); paintStale(); }, 1_000);

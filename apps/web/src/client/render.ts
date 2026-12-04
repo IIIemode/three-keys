@@ -128,12 +128,12 @@ export function renderStale(notice: HTMLElement, label: string, stale: boolean):
   notice.hidden = !stale; notice.textContent = stale ? `${label}: data stale - retrying` : "";
 }
 
-export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null): void {
+export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null, nowMs: number): void {
   shell.limits.replaceChildren(el("h2", undefined, "Room limits"));
   if (limits === null) { shell.limits.append(el("p", "muted", "Loading limits…")); return; }
   const spent = BigInt(limits.treasurySpentTodayTinybar); const cap = BigInt(limits.dailyCapTinybar);
   shell.limits.append(fact("Schedules this hour", `${limits.schedulesLastHour} / ${limits.maxSchedulesPerHour}`), fact("Schedules today", `${limits.schedulesToday} / ${limits.maxSchedulesPerDay}`), fact("Treasury cap used, last 24 h", `${formatHbar(spent.toString())} / ${formatHbar(cap.toString())} HBAR`));
-  shell.limits.append(fact("Next slot", nextSlotText(limits), limits.nextSlotAtMs === null ? "yes" : "no"));
+  shell.limits.append(fact("Next slot", nextSlotText(limits, nowMs), limits.nextSlotAtMs === null ? "yes" : "no"));
 }
 
 export function renderCounters(shell: Shell, stats: StatsView | null): void {

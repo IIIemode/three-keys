@@ -35,13 +35,19 @@ describe("roomGate", () => {
 });
 
 describe("nextSlotText", () => {
-  it("says open now only when no limit names a slot", () => { expect(nextSlotText(limits)).toBe("open now"); });
+  it("says open now only when no limit names a slot", () => { expect(nextSlotText(limits, NOW)).toBe("open now"); });
   it("states a known slot as a lower bound and the queue wait from the proposer's request age, never as a promise", () => {
-    const text = nextSlotText({ ...limits, schedulesLastHour: 8, nextSlotAtMs: NOW + 600_000, maxRequestAgeSec: 600 });
+    const text = nextSlotText({ ...limits, schedulesLastHour: 8, nextSlotAtMs: NOW + 600_000, maxRequestAgeSec: 600 }, NOW);
     expect(text).toMatch(/^not before .+ - a pitch sent earlier waits in the queue and is dropped after 10 min if the limit still holds$/);
   });
-  it("says a pitch sent before the slot is skipped at once when only the daily schedule count blocks", () => {
-    expect(nextSlotText({ ...limits, schedulesToday: 30, nextSlotAtMs: NOW + 600_000 })).toMatch(/^not before .+ - a pitch sent earlier is skipped at once$/);
+  it("says a pitch sent before the slot is skipped whenever the daily schedule count is full, the hourly limit full or not", () => {
+    for (const schedulesLastHour of [0, 8]) expect(nextSlotText({ ...limits, schedulesLastHour, schedulesToday: 30, nextSlotAtMs: NOW + 600_000 }, NOW)).toMatch(/^not before .+ - a pitch sent earlier is skipped$/);
+  });
+  it("dates a bound that falls on another calendar day, and gives only the time on the same day", () => {
+    const today = new Date(NOW); const sameDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 0).getTime();
+    const nextDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 1, 0).getTime();
+    expect(nextSlotText({ ...limits, nextSlotAtMs: sameDay }, NOW)).toMatch(/^not before \d{1,2}:\d{2}( [AP]M)? - /);
+    expect(nextSlotText({ ...limits, nextSlotAtMs: nextDay }, NOW)).toContain(new Date(nextDay).toLocaleDateString([], { month: "short", day: "numeric" }));
   });
 });
 

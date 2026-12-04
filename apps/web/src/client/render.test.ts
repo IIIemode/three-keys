@@ -47,7 +47,7 @@ describe("the shell is built once and polling only patches data panels", () => {
   it("keeps the form's elements, typed text and focus through every panel redraw", () => {
     const form = shell.form; const thesis = shell.thesis; thesis.value = "my half-written thesis"; thesis.focus(); shell.amount.value = "1.7"; shell.target.value = "SAUCE";
     for (let round = 0; round < 3; round += 1) {
-      renderCommittee(shell, committeeView()); renderMarket(shell, committeeView()); renderLimits(shell, limits); renderCounters(shell, { accounts: 3, accountsToday: 1, uniquePayers: 2, requests: 9, pitches: 4, executed: 1, rejected: 1, asOf: 1 });
+      renderCommittee(shell, committeeView()); renderMarket(shell, committeeView()); renderLimits(shell, limits, 2_000_000_000_000); renderCounters(shell, { accounts: 3, accountsToday: 1, uniquePayers: 2, requests: 9, pitches: 4, executed: 1, rejected: 1, asOf: 1 });
       renderFeed(shell.feed, [pitch()], null, () => undefined); renderPitch(shell.discussion, pitch({ signatures: round }), context());
     }
     expect(shell.form).toBe(form); expect(shell.root.contains(thesis)).toBe(true); expect(thesis.value).toBe("my half-written thesis"); expect(shell.amount.value).toBe("1.7"); expect(shell.target.value).toBe("SAUCE"); expect(document.activeElement).toBe(thesis);
@@ -77,8 +77,8 @@ describe("panels", () => {
     renderMarket(shell, committeeView({ peg: { spot: 0.98, twap: 0.99, deviationBps: 200, limitBps: 50, ok: false, asOf: 1, fetchedAtMs: 1, stale: false } })); expect(shell.market.querySelector(".fact-value.no")).not.toBeNull();
   });
   it("shows the proposer limits and the next free slot", () => {
-    renderLimits(shell, { ...limits, schedulesLastHour: 8, nextSlotAtMs: 2_000_000_000_000 }); expect(shell.limits.textContent).toContain("8 / 8"); expect(shell.limits.textContent).toContain("not before"); expect(shell.limits.textContent).toContain("dropped after 5 min");
-    renderLimits(shell, limits); expect(shell.limits.textContent).toContain("open now");
+    renderLimits(shell, { ...limits, schedulesLastHour: 8, nextSlotAtMs: 2_000_000_000_000 }, 2_000_000_000_000 - 600_000); expect(shell.limits.textContent).toContain("8 / 8"); expect(shell.limits.textContent).toContain("not before"); expect(shell.limits.textContent).toContain("dropped after 5 min");
+    renderLimits(shell, limits, 2_000_000_000_000); expect(shell.limits.textContent).toContain("open now");
   });
   it("shows the five counters", () => {
     renderCounters(shell, { accounts: 3, accountsToday: 1, uniquePayers: 2, requests: 9, pitches: 4, executed: 1, rejected: 1, asOf: 1 });
