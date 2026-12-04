@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bodyHash, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
-import { Deliberate, type DeliberateDeps } from "./deliberate.js";
+import { Deliberate, deliberationPrompt, type DeliberateDeps } from "./deliberate.js";
 import type { MirrorSchedule, PriorDecision } from "./ports.js";
 
 const yes = '{"vote":"yes","confidence":0.9,"reasons":["within policy"]}';
@@ -143,6 +143,14 @@ describe("Deliberate", () => {
     expect(prompt).toContain('market stress: {"ethUsd30mPct":0,"btcEth30mPct":0,"fetchedAtMs":1000000}');
     expect(prompt).toContain("treasury HBAR balance: 123456789");
     expect(prompt).toContain("recent verdicts: unavailable (read failed)");
+  });
+  it("sends the LLM exactly the exported deliberation prompt, so the offline persona check reads the worker's text", async () => {
+    const f = fixture(); let prompt = "";
+    f.deps.llm.complete = async ({ user }) => { prompt = user; return yes; };
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    const delimiter = /--- UNTRUSTED THESIS ([0-9a-f-]+) ---/.exec(prompt)![1]!;
+    const facts = { quote: f.input.quote, peg: f.input.peg, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: { ethUsd30mPct: 0, btcEth30mPct: 0, fetchedAtMs: 1_000_000 }, treasuryBalanceTinybar: 123_456_789n, recentVerdicts: null };
+    expect(prompt).toBe(deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts, delimiter));
   });
   it("tells the LLM the policy limits and the rolling 24h headroom left before this pitch", async () => {
     const f = fixture(); let prompt = "";
