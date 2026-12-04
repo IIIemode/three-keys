@@ -1,5 +1,5 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
-import type { CommitteeView, MemberView } from "../views.js";
+import type { AccountLimits, CommitteeView, MemberView } from "../views.js";
 
 const DAY_MS = 86_400_000;
 
@@ -42,6 +42,20 @@ export function lastVerdictText(raw: string): string {
 
 export function clock(timeMs: number): string { return new Date(timeMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 
+/**
+ * The next slot as the panel can honestly state it: "open now" only when nothing blocks; otherwise a lower bound, never a
+ * promise, and what the proposer does with a pitch sent before it - the hourly limit and the spending cap keep it queued until it
+ * goes stale (the proposer's `maxRequestAgeSec`); a full daily schedule count skips it, at once or after the hourly wait, so it wins.
+ * A bound on another calendar day carries its date.
+ */
+export function nextSlotText(limits: RoomSnapshot["limits"], nowMs: number): string {
+  if (limits.nextSlotAtMs === null) return "open now";
+  const age = limits.maxRequestAgeSec % 60 === 0 ? `${limits.maxRequestAgeSec / 60} min` : `${limits.maxRequestAgeSec} s`;
+  const skipped = limits.schedulesToday >= limits.maxSchedulesPerDay;
+  const when = new Date(limits.nextSlotAtMs).toDateString() === new Date(nowMs).toDateString() ? clock(limits.nextSlotAtMs) : `${new Date(limits.nextSlotAtMs).toLocaleDateString([], { month: "short", day: "numeric" })} ${clock(limits.nextSlotAtMs)}`;
+  return `not before ${when} - a pitch sent earlier ${skipped ? "is skipped" : `waits in the queue and is dropped after ${age} if the limit still holds`}`;
+}
+
 /** Why the form cannot send right now, or null. The server is stricter; this only avoids a request that will go stale in the proposer's queue. */
 export function roomGate(committee: CommitteeView | null, room: RoomSnapshot | null, nowMs: number): string | null {
   if (committee === null) return "Connecting to the room…";
@@ -55,7 +69,7 @@ export function roomGate(committee: CommitteeView | null, room: RoomSnapshot | n
   if (limits.nextSlotAtMs !== null && limits.nextSlotAtMs > nowMs) {
     const why = limits.schedulesLastHour >= limits.maxSchedulesPerHour ? `hourly limit reached (${limits.schedulesLastHour}/${limits.maxSchedulesPerHour})`
       : limits.schedulesToday >= limits.maxSchedulesPerDay ? `daily limit reached (${limits.schedulesToday}/${limits.maxSchedulesPerDay})` : "the treasury's daily spending cap is used up";
-    return `The room is paused: ${why}. Next slot about ${clock(limits.nextSlotAtMs)}.`;
+    return `The room is paused: ${why}. Next slot: ${nextSlotText(limits, nowMs)}.`;
   }
   return null;
 }
@@ -159,6 +173,35 @@ export function payerAllowance(pitches: readonly RoomPitch[], payer: string, now
   const times = pitches.filter((pitch) => pitch.payer === payer && pitch.createdAtSec !== undefined).map((pitch) => pitch.createdAtSec! * 1000).filter((at) => at >= nowMs - DAY_MS).sort((a, b) => a - b);
   const left = Math.max(0, max - times.length);
   return { used: times.length, left, nextAtMs: left === 0 ? times[times.length - max]! + DAY_MS : null };
+}
+
+export type SubmittedPitch = { pitchId: string; sequence: number; at: number };
+
+/**
+ * The pitch panel's title. "Your pitch" only for a pitch whose payer is the account stored in this browser, or one this browser
+ * has just sent that the mirror node does not show yet; a shared `?pitch=` link to anyone else's pitch reads "Pitch".
+ */
+export function pitchTitle(input: { pitchId: string | null; payer: string | null; visitorAccountId: string | null; submitted: SubmittedPitch | null }): string {
+  if (input.visitorAccountId === null) return "Pitch";
+  const mine = input.payer !== null ? input.payer === input.visitorAccountId : input.pitchId !== null && input.submitted?.pitchId === input.pitchId;
+  return mine ? "Your pitch" : "Pitch";
+}
+
+/**
+ * The line in the pitch panel while the opened pitch is not on the page. A pitch this browser sent in the last 90 s waits for the
+ * mirror node; otherwise "not found" needs both an answer for this pitch and a room snapshot the server has polled at least once,
+ * and until then the panel says it is loading, so a reload of `?pitch=<id>` never flashes "not found".
+ */
+export function pitchNote(input: { pitchId: string | null; found: boolean; answered: boolean; roomAsOf: number | null; submitted: SubmittedPitch | null; nowMs: number }): string | undefined {
+  if (input.pitchId === null || input.found) return undefined;
+  if (input.submitted?.pitchId === input.pitchId && input.nowMs - input.submitted.at < 90_000) return `Submitted as HCS sequence ${input.submitted.sequence}. Waiting for the mirror node to show it…`;
+  if (!input.answered || input.roomAsOf === null || input.roomAsOf === 0) return "Loading this pitch…";
+  return "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
+}
+
+/** The sponsor's quotas next to account creation, from the server's own config values. */
+export function sponsorLimitsText(limits: AccountLimits): string {
+  return `The sponsor creates at most ${limits.perDay} new account${limits.perDay === 1 ? "" : "s"} a day for everyone, ${limits.perHour} an hour, and ${limits.perAddressPerDay} a day per network address.`;
 }
 
 /** The line under the account: how many pitches this account may still open today, and when the next one frees up. */

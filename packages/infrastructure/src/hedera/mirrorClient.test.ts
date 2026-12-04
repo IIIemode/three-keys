@@ -187,11 +187,6 @@ describe("MirrorClient", () => {
     await expect(unavailable.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 1n, data: "0x00" })).rejects.toThrow("mirror 503");
   });
 
-  it("returns null for an EVM address that the mirror has not created", async () => {
-    const request = async () => response({ _status: { message: "not found" } }, 404);
-    await expect(new MirrorClient("https://mirror.example", request as typeof fetch).accountIdByEvmAddress("0xabc")).resolves.toBeNull();
-  });
-
   it("reads a topic submit key in both mirror encodings", async () => {
     const submitKey = "02" + "a".repeat(64);
     const encoded = `3a21${submitKey}`;

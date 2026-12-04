@@ -19,6 +19,8 @@ function record(value: unknown): ProposalRecord | null {
   const amount = bigint(raw.amountTinybar); const validStart = bigint(raw.validStartSec);
   const decodedBody = body(raw.body);
   const expiration = raw.expirationSec === undefined ? undefined : bigint(raw.expirationSec);
+  // The verdict topic is read from this sequence on: a corrupt value would skip or replay verdicts, so it fails the load.
+  if (raw.verdictsFrom !== undefined && (!Number.isSafeInteger(raw.verdictsFrom) || (raw.verdictsFrom as number) < 0)) return null;
   if (typeof raw.pitchId !== "string" || !Number.isSafeInteger(raw.requestSeq) || typeof raw.requestPayer !== "string" || (raw.target !== "USDC" && raw.target !== "SAUCE") || amount === null || !Number.isSafeInteger(raw.createdAtMs) || validStart === null || typeof raw.state !== "string" || decodedBody === null || expiration === null) return null;
   return { ...raw, amountTinybar: amount, validStartSec: validStart, expirationSec: expiration, ...(decodedBody === undefined ? {} : { body: decodedBody }) } as unknown as ProposalRecord;
 }

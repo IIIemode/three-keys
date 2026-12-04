@@ -57,11 +57,19 @@ export function deliberationPrompt(agent: string, config: PolicyConfig, input: D
   ].join("\n");
 }
 
+/** A ScheduleSign receipt that leaves this agent's vote on the schedule: a new signature, one already there, or a schedule that already executed. */
+export function signerStatusMeansSigned(status: string): boolean {
+  return status === "SUCCESS" || status === "NO_NEW_VALID_SIGNATURES" || status === "SCHEDULE_ALREADY_EXECUTED";
+}
+
 /**
  * A policy no is final even when mirror lag caused it. A crash after markInflight
  * is a silent no, and a crash after publish before signing is a published yes
  * without a signature. The proposer waits for mirror resolution before opening
- * another schedule.
+ * another schedule. A final yes is never retried: if its publish or scheduleSign
+ * throws, every later run for that pitch is REPLAY and the schedule may expire
+ * with one signature, because a retry would sign on stale reads (fail-closed).
+ * Only an unpublished final no is retried from the outbox.
  */
 export class Deliberate {
   private readonly sleep: (ms: number) => Promise<void>;
@@ -115,9 +123,9 @@ export class Deliberate {
   }
 
   private async finalizeAndPublish(pitchId: string, scheduleId: string, vote: "yes" | "no", verdict: StoredVerdict, atMs: number): Promise<void> {
-    const stored = { bodyHash: verdict.bodyHash, reasons: verdict.reasons.slice(0, 3) };
-    await this.deps.decisions.markFinal(pitchId, scheduleId, vote, stored);
-    await this.publish(pitchId, scheduleId, stored.bodyHash, vote, stored.reasons, atMs);
+    // Every caller passes at most three reasons (one fixed code, or policy codes already cut to three).
+    await this.deps.decisions.markFinal(pitchId, scheduleId, vote, verdict);
+    await this.publish(pitchId, scheduleId, verdict.bodyHash, vote, verdict.reasons, atMs);
   }
 
   private async abandon(pitchId: string, scheduleId: string, reason: string): Promise<void> {
@@ -199,12 +207,13 @@ export class Deliberate {
     const final = decide(this.policyInput(input, body, fresh), llmText);
     const violations = final.policy.violations.map((v) => v.code);
     const reasons = violations.length > 0 ? violations.slice(0, 3) : final.llm?.reasons ?? ["LLM"];
-    const verdict = { bodyHash: bodyHash(body), reasons: reasons.slice(0, 3) };
+    // Both sources are bounded: violations are cut to three here, and the LLM parser admits only 1-3 reasons.
+    const verdict = { bodyHash: bodyHash(body), reasons };
     await this.deps.decisions.markFinal(input.pitch.pitchId, body.scheduleId, final.vote, verdict);
     if (final.vote === "yes") await this.deps.outstanding.reserve(body.scheduleId, body.payableTinybar, body.expirationSec);
     await this.publish(input.pitch.pitchId, body.scheduleId, verdict.bodyHash, final.vote, verdict.reasons, fresh.nowMs);
     if (final.vote === "no") return { vote: "no", signed: false, reasons, violations };
     const receipt = await this.deps.signer.scheduleSign(body.scheduleId);
-    return { vote: "yes", signed: ["SUCCESS", "NO_NEW_VALID_SIGNATURES", "SCHEDULE_ALREADY_EXECUTED"].includes(receipt.status), reasons, violations };
+    return { vote: "yes", signed: signerStatusMeansSigned(receipt.status), reasons, violations };
   }
 }

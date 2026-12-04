@@ -231,14 +231,6 @@ export class MirrorClient implements MirrorPort, ScheduleOutcomePort, TreasuryHo
 
   async treasuryBalanceTinybar(treasuryId: string): Promise<bigint> { return this.accountBalanceTinybar(treasuryId); }
 
-  async accountIdByEvmAddress(evm: string): Promise<string | null> {
-    const response = await this.request(url(this.base, `/api/v1/accounts/${evm}`), { signal: AbortSignal.timeout(this.timeoutMs) });
-    if (response.status === 404) return null;
-    const body = await readBody(response);
-    if (!response.ok) throw new MirrorError(`mirror ${response.status}: ${JSON.stringify(body)}`);
-    return body.account ?? null;
-  }
-
   async accountKey(accountId: string): Promise<TreasuryKey | null> {
     const { body } = await this.json(`/api/v1/accounts/${accountId}`);
     const key = body.key;

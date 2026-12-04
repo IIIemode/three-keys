@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, parseLastVerdict, payerAllowance, pitchesLeftText, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
+import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
-const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
 const room = (over: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ asOf: NOW, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits, ...over });
-const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, ...over });
+const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, ...over });
 
 describe("roomGate", () => {
   it("lets a pitch through when nothing blocks it", () => { expect(roomGate(committee(), room(), NOW)).toBeNull(); });
@@ -31,6 +31,23 @@ describe("roomGate", () => {
     expect(roomGate(committee(), room({ limits: { ...limits, treasurySpentTodayTinybar: "1950000000", nextSlotAtMs: NOW + 600_000 } }), NOW)).toContain("spending cap");
   });
   it("does not block once the next slot is in the past", () => { expect(roomGate(committee(), room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }), NOW)).toBeNull(); });
+});
+
+describe("nextSlotText", () => {
+  it("says open now only when no limit names a slot", () => { expect(nextSlotText(limits, NOW)).toBe("open now"); });
+  it("states a known slot as a lower bound and the queue wait from the proposer's request age, never as a promise", () => {
+    const text = nextSlotText({ ...limits, schedulesLastHour: 8, nextSlotAtMs: NOW + 600_000, maxRequestAgeSec: 600 }, NOW);
+    expect(text).toMatch(/^not before .+ - a pitch sent earlier waits in the queue and is dropped after 10 min if the limit still holds$/);
+  });
+  it("says a pitch sent before the slot is skipped whenever the daily schedule count is full, the hourly limit full or not", () => {
+    for (const schedulesLastHour of [0, 8]) expect(nextSlotText({ ...limits, schedulesLastHour, schedulesToday: 30, nextSlotAtMs: NOW + 600_000 }, NOW)).toMatch(/^not before .+ - a pitch sent earlier is skipped$/);
+  });
+  it("dates a bound that falls on another calendar day, and gives only the time on the same day", () => {
+    const today = new Date(NOW); const sameDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 0).getTime();
+    const nextDay = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 1, 0).getTime();
+    expect(nextSlotText({ ...limits, nextSlotAtMs: sameDay }, NOW)).toMatch(/^not before \d{1,2}:\d{2}( [AP]M)? - /);
+    expect(nextSlotText({ ...limits, nextSlotAtMs: nextDay }, NOW)).toContain(new Date(nextDay).toLocaleDateString([], { month: "short", day: "numeric" }));
+  });
 });
 
 describe("text helpers", () => {
@@ -88,9 +105,11 @@ describe("committee role", () => {
     expect(committeeRole("You are the committee's contrarian quant. Consider the data.")).toBe("Contrarian quant");
     expect(committeeRole("You are the committee's contrarian quant: you stress-test the pitch's reasoning.")).toBe("Contrarian quant");
   });
-  it("is found, with its card line, in every runtime prompt the committee ships, so a persona edit cannot drop a card's role", () => {
-    for (const file of ["claude-risk-officer", "gpt-growth-investor", "gemini-contrarian-quant"]) {
+  it("is found, with its card line, in every runtime prompt the committee ships, so a persona edit cannot drop or swap a card's role", () => {
+    const roles = { "claude-risk-officer": "Risk officer", "gpt-growth-investor": "Growth investor", "gemini-contrarian-quant": "Contrarian quant" };
+    for (const [file, expected] of Object.entries(roles)) {
       const role = committeeRole(readFileSync(new URL(`../../../../prompts/${file}.md`, import.meta.url), "utf8"));
+      expect(role, file).toBe(expected);
       expect(roleBlurb(role), file).not.toBeNull();
     }
   });
@@ -211,5 +230,36 @@ describe("pitch list", () => {
   it("writes votes in one format: yes then no", () => {
     const v = (vote: "yes" | "no") => ({ vote }) as never;
     expect(votesText(pitch({ verdicts: [v("yes"), v("yes")] }))).toBe("2 yes \u00B7 0 no"); expect(votesText(pitch({ verdicts: [v("yes"), v("no"), v("no")] }))).toBe("1 yes \u00B7 2 no"); expect(votesText(pitch())).toBe("0 yes \u00B7 0 no");
+  });
+});
+
+describe("the pitch panel's note", () => {
+  const base = { pitchId: "pitch-aaaaaaaa", found: false, answered: true, roomAsOf: 1, submitted: null, nowMs: 1_000_000 };
+  const notFound = "This pitch was not found. It may be older than the room's window, or it never reached HCS.";
+  it("says loading, not not-found, until the pitch has an answer and the server's room snapshot has been polled", () => {
+    expect(pitchNote({ ...base, answered: false })).toBe("Loading this pitch…");
+    expect(pitchNote({ ...base, roomAsOf: null })).toBe("Loading this pitch…");
+    expect(pitchNote({ ...base, roomAsOf: 0 })).toBe("Loading this pitch…");
+    expect(pitchNote(base)).toBe(notFound);
+  });
+  it("waits for the mirror node on a pitch this browser sent in the last 90 s, and has no note for a found pitch or no pitch", () => {
+    const submitted = { pitchId: "pitch-aaaaaaaa", sequence: 7, at: 1_000_000 - 89_000 };
+    expect(pitchNote({ ...base, answered: false, submitted })).toBe("Submitted as HCS sequence 7. Waiting for the mirror node to show it…");
+    expect(pitchNote({ ...base, submitted: { ...submitted, at: 1_000_000 - 90_000 } })).toBe(notFound);
+    expect(pitchNote({ ...base, found: true })).toBeUndefined(); expect(pitchNote({ ...base, pitchId: null })).toBeUndefined();
+  });
+});
+
+describe("the pitch panel's title", () => {
+  const base = { pitchId: "pitch-aaaaaaaa", payer: "0.0.7", visitorAccountId: "0.0.7", submitted: null };
+  it("says Your pitch only when the pitch's payer is the account stored in this browser", () => {
+    expect(pitchTitle(base)).toBe("Your pitch");
+    expect(pitchTitle({ ...base, payer: "0.0.8" })).toBe("Pitch");
+    expect(pitchTitle({ ...base, visitorAccountId: null })).toBe("Pitch");
+  });
+  it("claims a pitch not shown yet only when this browser just sent it", () => {
+    expect(pitchTitle({ ...base, payer: null })).toBe("Pitch");
+    expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-aaaaaaaa", sequence: 1, at: 1 } })).toBe("Your pitch");
+    expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-bbbbbbbb", sequence: 1, at: 1 } })).toBe("Pitch");
   });
 });

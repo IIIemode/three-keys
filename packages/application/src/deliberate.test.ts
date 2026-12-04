@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bodyHash, parseVerdictEnvelope, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
-import { Deliberate, deliberationPrompt, type DeliberateDeps } from "./deliberate.js";
+import { Deliberate, deliberationPrompt, signerStatusMeansSigned, type DeliberateDeps } from "./deliberate.js";
 import type { MirrorSchedule, PriorDecision } from "./ports.js";
 
 const yes = '{"vote":"yes","confidence":0.9,"reasons":["within policy"]}';
@@ -28,7 +28,7 @@ function fixture() {
       getSchedule: async () => { calls.push("schedule"); return schedule; },
       listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n,
       treasuryBalanceTinybar: async () => 123_456_789n, accountBalanceTinybar: async () => 123_456_789n,
-      accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
+      accountKey: async () => null, topicSubmitKey: async () => null,
       topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true,
       transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); },
       latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); },
@@ -274,6 +274,22 @@ describe("Deliberate", () => {
     expect(f.records()).toEqual([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "no", published: true, verdict: { bodyHash: bodyHash(f.body), reasons: ["READ_FAILED"] }, publishAttempts: 1, abandoned: false }]);
     expect(f.calls).not.toContain("sign");
   });
+  it("never retries a final yes whose sign failed: the next run for the pitch is REPLAY and scheduleSign ran once", async () => {
+    const f = fixture(); let signs = 0; f.deps.signer.scheduleSign = async () => { signs += 1; throw new Error("sign receipt failed"); };
+    const run = () => new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    await expect(run()).rejects.toThrow("sign receipt failed"); const calls = f.calls.length; const records = f.records();
+    await expect(run()).resolves.toMatchObject({ vote: "no", signed: false, violations: ["REPLAY"] });
+    // the replay guard answers before any read or write: the final yes stays as it was
+    expect(signs).toBe(1); expect(f.calls.slice(calls)).toEqual([]); expect(f.records()).toEqual(records);
+  });
+  it("never retries a final yes whose publish failed: the next run for the pitch is REPLAY and nothing is signed", async () => {
+    const f = fixture(); f.deps.verdicts.publish = async () => { f.calls.push("publish"); throw new Error("publish receipt failed"); };
+    const run = () => new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    await expect(run()).rejects.toThrow("publish receipt failed"); expect(f.records()[0]).toMatchObject({ status: "final", vote: "yes", published: false });
+    const calls = f.calls.length; const records = f.records();
+    await expect(run()).resolves.toMatchObject({ vote: "no", signed: false, violations: ["REPLAY"] });
+    expect(f.calls).not.toContain("sign"); expect(f.calls.slice(calls)).toEqual([]); expect(f.records()).toEqual(records);
+  });
   it("does not publish or sign an unpublished final yes on replay", async () => {
     const f = fixture(); f.setRecords([{ pitchId: f.input.pitch.pitchId, scheduleId: f.body.scheduleId, status: "final", vote: "yes", published: false }]);
     await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
@@ -291,5 +307,14 @@ describe("Deliberate", () => {
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
     expect(result.violations).toContain("PEG");
     expect(f.calls).not.toContain("sign");
+  });
+});
+
+describe("signer status mapping", () => {
+  it.each(["SUCCESS", "NO_NEW_VALID_SIGNATURES", "SCHEDULE_ALREADY_EXECUTED"])("treats %s as a durable vote", (status) => expect(signerStatusMeansSigned(status)).toBe(true));
+  it("does not treat a deleted schedule as signed", () => expect(signerStatusMeansSigned("SCHEDULE_ALREADY_DELETED")).toBe(false));
+  it("reports a yes on a schedule that executed before this signature as signed, through the same mapping", async () => {
+    const f = fixture(); f.deps.signer.scheduleSign = async () => ({ status: "SCHEDULE_ALREADY_EXECUTED" });
+    await expect(new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" })).resolves.toMatchObject({ vote: "yes", signed: true });
   });
 });

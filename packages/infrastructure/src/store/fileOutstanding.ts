@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { reservationHeld } from "@three-keys/domain";
 import type { OutstandingPort } from "@three-keys/application";
 import { writeAtomicJson } from "./atomicJson.js";
 import { AsyncMutex } from "./asyncMutex.js";
@@ -28,7 +29,7 @@ export class FileOutstanding implements OutstandingPort {
   async ownOutstandingSignedTinybar(nowSec: bigint): Promise<bigint> {
     return this.mutex.run(async () => {
       const current = await this.read();
-      const kept = current.filter((entry) => nowSec <= BigInt(entry.expirationSec) + 60n);
+      const kept = current.filter((entry) => reservationHeld(BigInt(entry.expirationSec), nowSec));
       if (kept.length !== current.length) await writeAtomicJson(this.path, kept);
       return kept.reduce((sum, entry) => sum + BigInt(entry.payableTinybar), 0n);
     });

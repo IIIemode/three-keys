@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
-import type { CommitteeView, MemberView, StatsView } from "../views.js";
-import { chipLabel, clock, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
+import type { AccountLimits, CommitteeView, MemberView, StatsView } from "../views.js";
+import { chipLabel, committeeRole, feedFilters, feedLayout, formatDuration, formatHbar, isFinal, lastVerdictText, links, nextSlotText, localDateTime, outcomeDetail, outcomeHeadline, parseLastVerdict, reasonText, relativeTime, roleBlurb, shortState, skipDetail, sponsorLimitsText, thesisButtons, verdictSlots, votesText, type FeedFilter, type ThesisKind } from "./logic.js";
 
 /** Every string from a topic, ENS or the API reaches the page through textContent or a text node, never as markup. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -128,12 +128,12 @@ export function renderStale(notice: HTMLElement, label: string, stale: boolean):
   notice.hidden = !stale; notice.textContent = stale ? `${label}: data stale - retrying` : "";
 }
 
-export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null): void {
+export function renderLimits(shell: Shell, limits: RoomSnapshot["limits"] | null, nowMs: number): void {
   shell.limits.replaceChildren(el("h2", undefined, "Room limits"));
   if (limits === null) { shell.limits.append(el("p", "muted", "Loading limits…")); return; }
   const spent = BigInt(limits.treasurySpentTodayTinybar); const cap = BigInt(limits.dailyCapTinybar);
   shell.limits.append(fact("Schedules this hour", `${limits.schedulesLastHour} / ${limits.maxSchedulesPerHour}`), fact("Schedules today", `${limits.schedulesToday} / ${limits.maxSchedulesPerDay}`), fact("Treasury cap used, last 24 h", `${formatHbar(spent.toString())} / ${formatHbar(cap.toString())} HBAR`));
-  shell.limits.append(fact("Next slot", limits.nextSlotAtMs === null ? "open now" : `about ${clock(limits.nextSlotAtMs)}`, limits.nextSlotAtMs === null ? "yes" : "no"));
+  shell.limits.append(fact("Next slot", nextSlotText(limits, nowMs), limits.nextSlotAtMs === null ? "yes" : "no"));
 }
 
 export function renderCounters(shell: Shell, stats: StatsView | null): void {
@@ -142,7 +142,8 @@ export function renderCounters(shell: Shell, stats: StatsView | null): void {
   shell.counters.append(fact("Accounts created", stats.accounts === null ? "n/a" : String(stats.accounts)), fact("Unique pitchers", String(stats.uniquePayers)), fact("Pitches proposed", String(stats.pitches)), fact("Executed", String(stats.executed)), fact("Rejected", String(stats.rejected)));
 }
 
-export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void; room?: RoomSnapshot | null };
+/** `title` comes from `pitchTitle`; without one the panel uses the neutral "Pitch". */
+export type PitchContext = { committee: CommitteeView | null; nowMs: number; onAgain: () => void; room?: RoomSnapshot | null; title?: string };
 
 function verdictCard(slot: ReturnType<typeof verdictSlots>[number], topic: string | undefined): HTMLElement {
   const card = el("article", `card verdict ${slot.verdict === null ? "pending" : slot.verdict.vote}`);
@@ -164,9 +165,10 @@ function meter(signatures: number): HTMLElement {
 /** The discussion and outcome panel: waiting -> deliberating -> a final state, for the pitch in the address bar. */
 export function renderPitch(panel: HTMLElement, pitch: RoomPitch | null, context: PitchContext, note?: string): void {
   panel.replaceChildren();
-  if (pitch === null) { if (note !== undefined) panel.append(el("h2", undefined, "Your pitch"), el("p", "muted", note)); return; }
+  const title = context.title ?? "Pitch";
+  if (pitch === null) { if (note !== undefined) panel.append(el("h2", undefined, title), el("p", "muted", note)); return; }
   const final = isFinal(pitch.state);
-  panel.append(el("h2", undefined, "Your pitch"));
+  panel.append(el("h2", undefined, title));
   const head = el("div", `headline ${pitch.state}`); head.append(el("h3", undefined, outcomeHeadline[pitch.state]), el("p", undefined, pitch.state === "notProposed" ? skipDetail(pitch, { room: context.room ?? null, range: context.committee?.pitchRange ?? null, nowMs: context.nowMs }) : outcomeDetail[pitch.state])); panel.append(head);
   const quote = el("blockquote", "thesis"); quote.append(el("p", "thesis-meta", `${formatHbar(pitch.amountTinybar)} HBAR into ${pitch.target} · from ${pitch.payer}`), el("p", undefined, pitch.thesis)); panel.append(quote);
   if (pitch.proposed && context.committee?.committee !== undefined) {
@@ -245,9 +247,14 @@ export function renderPitchesLeft(shell: Shell, text: string | null, exhausted: 
   shell.left.hidden = text === null; shell.left.textContent = text ?? ""; shell.left.className = exhausted ? "hint warn" : "muted hint";
 }
 
-export function renderAccount(shell: Shell, account: { accountId: string } | null): void {
+/** Without an account: the button, what it does and the sponsor's quotas once the committee view has delivered them. */
+export function renderAccount(shell: Shell, account: { accountId: string } | null, limits: AccountLimits | null = null): void {
   shell.account.replaceChildren();
-  if (account === null) { shell.account.append(shell.getAccount, el("p", "muted hint", "One click: a small proof of work in your browser, then a funded testnet account.")); return; }
+  if (account === null) {
+    shell.account.append(shell.getAccount, el("p", "muted hint", "One click: a small proof of work in your browser, then a funded testnet account."));
+    if (limits !== null) shell.account.append(el("p", "muted hint sponsor-limits", sponsorLimitsText(limits)));
+    return;
+  }
   const line = el("p", "account-line"); line.append("Account ", link(account.accountId, links.account(account.accountId)), el("span", "muted", " · testnet key stored in this browser"));
   shell.account.append(line);
 }

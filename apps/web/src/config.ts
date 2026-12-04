@@ -72,8 +72,14 @@ export async function loadProposerFacts(path: string, root: string): Promise<Pro
   const peg = file.policy?.maxPegDeviationBps;
   if (!Number.isSafeInteger(peg) || peg < 1) throw new Error("proposer config maxPegDeviationBps is invalid");
   return {
-    limits: { maxSchedulesPerHour: positive("maxSchedulesPerHour"), maxSchedulesPerDay: positive("maxSchedulesPerDay"), dailyCapTinybar: amount("dailyCapTinybar"), minPitchTinybar: amount("minPitchTinybar"), maxProposalsPerPayerPerDay: positive("maxProposalsPerPayerPerDay") },
+    limits: { maxSchedulesPerHour: positive("maxSchedulesPerHour"), maxSchedulesPerDay: positive("maxSchedulesPerDay"), dailyCapTinybar: amount("dailyCapTinybar"), minPitchTinybar: amount("minPitchTinybar"), maxProposalsPerPayerPerDay: positive("maxProposalsPerPayerPerDay"), maxRequestAgeSec: positive("maxRequestAgeSec") },
     maxPegDeviationBps: peg,
     tokens: [{ symbol: "USDC", tokenId: tokenId(file.policy?.tokenEvmAddress?.USDC) }, { symbol: "SAUCE", tokenId: tokenId(file.policy?.tokenEvmAddress?.SAUCE) }],
   };
+}
+
+/** The request age the room states use; the web refuses to start when its own copy differs from the proposer's, whose queue it describes. */
+export function requestAgeSec(config: Pick<WebConfig, "maxRequestAgeSec">, facts: ProposerFacts): number {
+  if (config.maxRequestAgeSec !== facts.limits.maxRequestAgeSec) throw new Error(`maxRequestAgeSec differs: web ${config.maxRequestAgeSec} s, proposer ${facts.limits.maxRequestAgeSec} s`);
+  return facts.limits.maxRequestAgeSec;
 }

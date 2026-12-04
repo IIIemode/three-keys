@@ -6,7 +6,9 @@ import { committeeMembers, fakeMirror, fakeSignature, fakeVerifier, topicMessage
 
 const NOW = 2_000_000_000_000; const SEC = NOW / 1000;
 const topics = { requests: "r", proposals: "p", verdicts: "v" };
-const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxPitchTinybar: 200_000_000n };
+const limits = { maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxPitchTinybar: 200_000_000n, maxRequestAgeSec: 300 };
+/** First millisecond past the default schedule's hold (expiry SEC + 300, held through second SEC + 360). */
+const HOLD_OVER = (SEC + 361) * 1000;
 const ts = (agoSec: number) => `${SEC - agoSec}.000000001`;
 const pitchBody = (pitchId: string, thesis = "because") => ({ pitchId, action: { kind: "swap", to: "USDC", amountTinybar: "100000000" }, thesis });
 const proposalBody = (pitchId: string, scheduleId: string, requestSeq: number, bodyHash = "hash-1") => ({ v: 1, pitchId, scheduleId, bodyHash, requestSeq });
@@ -101,10 +103,19 @@ describe("RoomIndexer verdicts", () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no"));
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejecting"); expect(w.indexer.snapshot()).toMatchObject({ rejected: 0, open: { scheduleId: "0.0.900" } });
   });
-  it("still counts a rejecting pitch's amount as treasury spend until its schedule is deleted", async () => {
+  it("keeps a rejected pitch's amount counted until its expiry + 60 s, as the proposer holds it, not only until the deletion", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
     expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejecting"); expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
-    w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick(); expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
+    w.schedules.set("0.0.900", schedule({ deleted: true })); await w.indexer.tick();
+    expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("rejected"); expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = HOLD_OVER - 1; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = HOLD_OVER; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
+  });
+  it("holds an expired pitch's amount by the shared reservation rule, not by its display state: counted at expiry + 60 s, gone at + 61", async () => {
+    const w = await proposedWorld(); const E = SEC + 300;
+    w.clock.value = (E + 11) * 1000; await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.state).toBe("expired");
+    w.clock.value = (E + 60) * 1000; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = (E + 61) * 1000; expect(w.indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
   });
   it("keeps polling a rejecting pitch and settles it as rejected once the schedule is deleted", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no"), verdict(2, "gpt", "no")); await w.indexer.tick();
@@ -132,15 +143,49 @@ describe("RoomIndexer verdicts", () => {
     await indexer.tick(); const open = BigInt(indexer.snapshot().limits.treasurySpentTodayTinybar);
     expect(open).toBeGreaterThan(0n);
     // the schedule is executed but the debit list has not caught up: the swap stays counted
-    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = NOW + 3_000; await indexer.tick();
+    // past the hold (expiry + 60 s), so only the lag guard can keep the swap counted
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = HOLD_OVER; await indexer.tick();
     expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
     expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe(open.toString());
     // the debit (swap plus fee) arrives: it replaces the open value, counted once
-    debits = [{ atSec: SEC - 30, tinybar: open + 20_000_000n }]; w.clock.value = NOW + 6_000; await indexer.tick();
+    debits = [{ atSec: SEC - 30, tinybar: open + 20_000_000n }]; w.clock.value = HOLD_OVER + 3_000; await indexer.tick();
     expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe((open + 20_000_000n).toString());
-    fail = true; w.clock.value = NOW + 9_000;
+    fail = true; w.clock.value = HOLD_OVER + 6_000;
     await expect(indexer.tick()).rejects.toThrow("mirror 503");
-    expect(indexer.polledAt()).toBe(NOW + 6_000);
+    expect(indexer.polledAt()).toBe(HOLD_OVER + 3_000);
+    // the failed read keeps the last debit list: the published figure does not drop to the open sum alone
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe((open + 20_000_000n).toString());
+  });
+  /** An indexer whose debit list the test controls, with the inner result of every executed schedule fixed. */
+  async function debitWorld(inner: string) {
+    const w = await proposedWorld(); const state = { debits: [] as { atSec: number; tinybar: bigint }[] };
+    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => state.debits, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
+    await indexer.tick(); return { w, indexer, state };
+  }
+  it("keeps a failed swap counted until its expiry + 60 s and not after: its fee never reaches the success-only debit list", async () => {
+    const { w, indexer } = await debitWorld("CONTRACT_REVERT_EXECUTED");
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = NOW + 3_000; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("swapFailed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = HOLD_OVER - 1; expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    w.clock.value = HOLD_OVER; expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
+  });
+  it("keeps an executed swap's value on top of its debit until its expiry + 60 s, as the proposer counts it", async () => {
+    const { w, indexer, state } = await debitWorld("SUCCESS");
+    state.debits = [{ atSec: SEC - 30, tinybar: 120_000_000n }];
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = NOW + 3_000; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("220000000");
+    w.clock.value = HOLD_OVER - 1; expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("220000000");
+    w.clock.value = HOLD_OVER; expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("120000000");
+  });
+  it("reads the execution second from the timestamp text, so S.999999999 is second S and its debit at S releases the swap", async () => {
+    const { w, indexer, state } = await debitWorld("SUCCESS");
+    state.debits = [{ atSec: SEC - 30, tinybar: 120_000_000n }];
+    // past the hold, so the debit at S is all that releases the swap
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.999999999` })); w.clock.value = HOLD_OVER; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("120000000");
   });
   it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
     const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];

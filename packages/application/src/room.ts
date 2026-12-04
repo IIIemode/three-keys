@@ -20,10 +20,27 @@ type Proposal = { pitchId: string; scheduleId: string; bodyHash: string; request
 type Cursor = "requests" | "proposals" | "verdicts";
 
 const PAGE = 100; const MAX_PAGES = 5; const BACKFILL = 300; const KEEP_REQUESTS = 100; const KEEP_VERDICT_SCHEDULES = 400; const FEED = 50;
+/** Display only: when the feed shows an unexecuted, undeleted schedule as `expired`. The cap never reads it: `capClaim` holds every proposed schedule by `reservationHeld`. */
 const EXPIRY_GRACE_SEC = 10;
 
 function decode(message: TopicMessage): unknown | null { try { return JSON.parse(new TextDecoder().decode(Buffer.from(message.messageBase64, "base64"))); } catch { return null; } }
 function seconds(timestamp: string): number | null { const match = /^(\d+)(?:\.\d+)?$/.exec(timestamp); return match === null ? null : Number(match[1]); }
+/**
+ * The panel's view of one schedule's claim on the cap, independent of its display state: every proposed schedule with a known
+ * expiry claims it (`roomLimits` holds it while `reservationHeld`), an open one of unknown expiry claims it with no known end, a
+ * final one of unknown expiry claims nothing (its hold has no end the panel could name). An executed or settling swap also
+ * carries its execution second, so it stays counted until the debit list reaches it.
+ */
+function capClaim(pitch: RoomPitch): { committed: boolean; expirationSec?: number; executedAtSec?: number } {
+  const known = pitch.expirationSec !== undefined;
+  const committed = pitch.proposed && (known || !isTerminalState(pitch.state));
+  return { committed, ...(known ? { expirationSec: pitch.expirationSec! } : {}), ...(pitch.state === "executed" || pitch.state === "settling" ? executedAt(pitch.executedTimestamp) : {}) };
+}
+/** The execution second by string parsing: `Number("S.999999999")` rounds up to `S+1` and would keep a debited swap in the open sum. */
+function executedAt(timestamp: string | undefined): { executedAtSec?: number } {
+  const sec = timestamp === undefined ? null : seconds(timestamp);
+  return sec === null ? {} : { executedAtSec: sec };
+}
 function proposal(value: unknown): Proposal | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
@@ -61,7 +78,7 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting", ...(pitch.executedTimestamp === undefined ? {} : { executedAtSec: Math.floor(Number(pitch.executedTimestamp)) }) }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), ...capClaim(pitch) }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },

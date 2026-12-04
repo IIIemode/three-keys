@@ -58,7 +58,7 @@ describe("request state", () => {
 });
 
 describe("room limits", () => {
-  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 5, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n, maxRequestAgeSec: 300 };
   const now = 10 * 86_400_000;
   it("reports no wait while every limit has room", () => {
     const limits = roomLimits([{ atMs: now - 1000, amountTinybar: 100n, committed: true }], now, config, []);
@@ -72,21 +72,51 @@ describe("room limits", () => {
     const items = [1, 2, 3, 4, 5].map((n) => ({ atMs: now - n * 4_000_000, amountTinybar: 1n, committed: false }));
     expect(roomLimits(items, now, config, []).nextSlotAtMs).toBe(now - 5 * 4_000_000 + 86_400_000);
   });
-  it("spends the cap as the policy does: mirror treasury debits (swap plus fees) plus open schedules, an executed swap counted once", () => {
-    const items = [{ atMs: now - 7_200_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 7_000_000) / 1000 }, { atMs: now - 1000, amountTinybar: 100n, committed: true }];
+  it("spends the cap as the proposer does: mirror treasury debits (swap plus fees) plus held schedules, an executed swap past its hold counted once", () => {
+    const items = [{ atMs: now - 7_200_000, amountTinybar: 100n, committed: true, expirationSec: (now - 7_200_000) / 1000 + 540, executedAtSec: (now - 7_000_000) / 1000 }, { atMs: now - 1000, amountTinybar: 100n, committed: true }];
     expect(roomLimits(items, now, config, [{ atSec: (now - 7_000_000) / 1000, tinybar: 180n }]).treasurySpentTodayTinybar).toBe("280");
   });
-  it("keeps an executed swap in the open sum while the debit list lags behind its execution second", () => {
-    const executed = [{ atMs: now - 60_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 30_000) / 1000 }];
+  it("keeps an executed swap counted past its hold while the debit list lags behind its execution second", () => {
+    // proposed 800 s ago, hold ended 200 s ago (expiry + 60 s), executed 500 s ago
+    const executed = [{ atMs: now - 800_000, amountTinybar: 100n, committed: true, expirationSec: (now - 200_000) / 1000 - 60, executedAtSec: (now - 500_000) / 1000 }];
     const before = [{ atSec: (now - 3_600_000) / 1000, tinybar: 50n }];
     expect(roomLimits(executed, now, config, before).treasurySpentTodayTinybar).toBe("150");
-    expect(roomLimits(executed, now, config, [...before, { atSec: (now - 30_000) / 1000, tinybar: 120n }]).treasurySpentTodayTinybar).toBe("170");
+    expect(roomLimits(executed, now, config, [...before, { atSec: (now - 500_000) / 1000, tinybar: 120n }]).treasurySpentTodayTinybar).toBe("170");
   });
   it("times the next slot by when treasury debits leave the 24 h window, not by schedule times", () => {
     const debits = [{ atSec: (now - 9_000_000) / 1000, tinybar: 150n }, { atSec: (now - 5_000_000) / 1000, tinybar: 300n }];
     // spent 450 of 500, min pitch 100: the 150 debit leaving frees enough
-    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000);
+    expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, expirationSec: (now - 9_500_000) / 1000 + 540, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000 + 1000); // the window keeps the debit through its last second
     expect(roomLimits([], now, config, [{ atSec: (now - 90_000_000) / 1000, tinybar: 450n }]).treasurySpentTodayTinybar).toBe("0");
+  });
+  it("counts a held schedule until its expiry + 60 s second and drops it after", () => {
+    const held = [{ atMs: now - 300_000, amountTinybar: 200n, committed: true, expirationSec: now / 1000 + 240 }];
+    expect(roomLimits(held, now + 300_999, config, []).treasurySpentTodayTinybar).toBe("200");
+    expect(roomLimits(held, now + 301_000, config, []).treasurySpentTodayTinybar).toBe("0");
+  });
+  it("names the second after the hold's last one, expiry + 60 s, as the next slot when it frees enough, before any debit leaves the window", () => {
+    // spent 250 (debit, leaves the window in ~23.7 h) + 200 held = 450 of 500, min pitch 100: the hold ending in 200 s frees enough
+    const held = [{ atMs: now - 300_000, amountTinybar: 200n, committed: true, expirationSec: now / 1000 + 140 }];
+    const limits = roomLimits(held, now, config, [{ atSec: (now - 1_000_000) / 1000, tinybar: 250n }]);
+    expect(limits).toMatchObject({ treasurySpentTodayTinybar: "450", nextSlotAtMs: now + 201_000 });
+  });
+  it("names a slot at the first moment its own spend figure lets a minimum pitch in, never a moment earlier", () => {
+    const held = [{ atMs: now - 300_000, amountTinybar: 200n, committed: true, expirationSec: now / 1000 + 140 }];
+    const debits = [{ atSec: (now - 86_000_000) / 1000, tinybar: 200n }, { atSec: (now - 1_000_000) / 1000, tinybar: 250n }];
+    for (const [items, list] of [[held, [debits[1]!]], [[], debits], [held, debits]] as const) {
+      const slot = roomLimits(items, now, config, list).nextSlotAtMs;
+      expect(slot).not.toBeNull(); if (slot === null) continue;
+      const spentAt = (ms: number) => BigInt(roomLimits(items, ms, config, list).treasurySpentTodayTinybar);
+      expect(spentAt(slot - 1) + config.minPitchTinybar).toBeGreaterThan(config.dailyCapTinybar);
+      expect(spentAt(slot) + config.minPitchTinybar).toBeLessThanOrEqual(config.dailyCapTinybar);
+    }
+  });
+  it("names now + 24 h when open schedules keep the spend over the cap after every debit leaves: an executing schedule frees no earlier", () => {
+    // spent 50 (debit, leaves in 1 h) + 420 open of 500, min pitch 100: with the debit gone 420 + 100 is still over the cap
+    const open = [{ atMs: now - 60_000, amountTinybar: 420n, committed: true }];
+    const limits = roomLimits(open, now, config, [{ atSec: (now - 82_800_000) / 1000, tinybar: 50n }]);
+    expect(limits).toMatchObject({ treasurySpentTodayTinybar: "470", nextSlotAtMs: now + 86_400_000 });
+    expect(roomLimits(open, now, config, []).nextSlotAtMs).toBe(now + 86_400_000);
   });
   it("ignores schedules older than a day", () => {
     expect(roomLimits([{ atMs: now - 90_000_000, amountTinybar: 400n, committed: true }], now, config, [])).toMatchObject({ schedulesToday: 0, treasurySpentTodayTinybar: "0", nextSlotAtMs: null });
@@ -94,7 +124,7 @@ describe("room limits", () => {
 });
 
 describe("likely skip reason", () => {
-  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 6, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n };
+  const config = { maxSchedulesPerHour: 2, maxSchedulesPerDay: 6, maxProposalsPerPayerPerDay: 3, dailyCapTinybar: 500n, minPitchTinybar: 100n, maxPitchTinybar: 200n, maxRequestAgeSec: 300 };
   const AT = 10 * 86_400_000; const HOUR = 3_600_000; const DAY = 86_400_000;
   const request = { seq: 50, payer: "0.0.7", amountTinybar: 100n, atMs: AT };
   const made = (requestSeq: number, createdAtMs: number, payer = "0.0.7") => ({ requestSeq, payer, createdAtMs });

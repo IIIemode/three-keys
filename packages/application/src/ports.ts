@@ -32,7 +32,6 @@ export interface MirrorPort {
   treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint>;
   treasuryBalanceTinybar(treasuryId: string): Promise<bigint>;
   accountBalanceTinybar(accountId: string): Promise<bigint>;
-  accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
   topicSubmitKey(topicId: string): Promise<string | null>;
   topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]>;

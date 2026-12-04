@@ -173,3 +173,8 @@ export function evaluatePolicy(input: PolicyInput): PolicyResult {
   }
   return { ok: violations.length === 0, violations };
 }
+
+/** Seconds past a schedule's expiry during which the proposer and every agent still count its value against the daily cap. */
+export const RESERVATION_GRACE_SEC = 60;
+/** Whether a reservation for a schedule expiring at `expirationSec` still counts at `nowSec`: its last counted second is expiry + grace. One rule for the proposer, the agents and the public limit panel. */
+export function reservationHeld(expirationSec: bigint, nowSec: bigint): boolean { return nowSec <= expirationSec + BigInt(RESERVATION_GRACE_SEC); }

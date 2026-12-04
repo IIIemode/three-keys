@@ -54,6 +54,13 @@ for name in fal.env openai.env; do
   [[ -f ${file} && ! -L ${file} ]] || { echo "missing ${file}" >&2; exit 1; }
   [[ $(stat -c '%U %a' "${file}") =~ ^root\ [46]00$ ]] || { echo "${file} must be owned by root with mode 600 or 400" >&2; exit 1; }
 done
+# The proposer's operator key, same rule. push-keys.sh writes it after the first install, so only a present file is checked;
+# without it the proposer unit refuses to start (its EnvironmentFile is required).
+file="/etc/three-keys/proposer.env"
+if [[ -e ${file} || -L ${file} ]]; then
+  [[ -f ${file} && ! -L ${file} ]] || { echo "${file} must be a regular file" >&2; exit 1; }
+  [[ $(stat -c '%U %a' "${file}") =~ ^root\ [46]00$ ]] || { echo "${file} must be owned by root with mode 600 or 400" >&2; exit 1; }
+fi
 ln -sfn fal.env /etc/three-keys/claude.llm.env
 ln -sfn fal.env /etc/three-keys/gemini.llm.env
 ln -sfn openai.env /etc/three-keys/gpt.llm.env

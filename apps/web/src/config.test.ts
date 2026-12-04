@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadProposerFacts, parseConfig, quotaExemptions } from "./config.js";
+import { loadProposerFacts, parseConfig, quotaExemptions, requestAgeSec, type ProposerFacts } from "./config.js";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const committed = async () => JSON.parse(await readFile(`${root}deploy/web.json`, "utf8")) as Record<string, unknown>;
@@ -38,7 +38,7 @@ describe("web config", () => {
 describe("proposer facts", () => {
   it("reads the room limits, peg limit and token ids from the proposer's committed config", async () => {
     const facts = await loadProposerFacts("deploy/proposer.json", root);
-    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3 });
+    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3, maxRequestAgeSec: 300 });
     expect(facts.maxPegDeviationBps).toBe(50); expect(facts.tokens).toEqual([{ symbol: "USDC", tokenId: "0.0.5449" }, { symbol: "SAUCE", tokenId: "0.0.1183558" }]);
   });
   it("refuses a proposer config whose per-account daily pitch limit is not a positive integer", async () => {
@@ -77,5 +77,13 @@ describe("quota exemptions", () => {
   it("ships an empty example and points the committed config at a path outside the repository", async () => {
     expect(JSON.parse(await readFile(`${root}deploy/web-quota-exempt.example.json`, "utf8"))).toEqual({ addresses: [] });
     expect((await committed()).quotaExemptPath).toBe("/etc/three-keys/web-quota-exempt.json");
+  });
+});
+
+describe("request age", () => {
+  const facts = (maxRequestAgeSec: number) => ({ limits: { maxRequestAgeSec } }) as unknown as ProposerFacts;
+  it("is the proposer's value, and the web refuses to start when its own copy differs, so the room never misstates the queue", () => {
+    expect(requestAgeSec({ maxRequestAgeSec: 300 }, facts(300))).toBe(300);
+    expect(() => requestAgeSec({ maxRequestAgeSec: 300 }, facts(600))).toThrow(/maxRequestAgeSec differs/);
   });
 });

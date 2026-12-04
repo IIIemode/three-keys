@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null };
+const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
 const answers: Record<string, unknown> = {
-  "/api/committee": { ready: false, reason: "test", asOf: null, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" } },
+  "/api/committee": { ready: false, reason: "test", asOf: null, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 17, perHour: 4, perAddressPerDay: 2 } },
   "/api/time": { serverTimeMs: 1 },
   "/api/room": { asOf: 1, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits },
   "/api/stats": { accounts: 0, accountsToday: 0, uniquePayers: 0, requests: 0, pitches: 0, executed: 0, rejected: 0, asOf: 1 },
@@ -37,11 +37,23 @@ describe("client polling", () => {
     });
     await import("./client.js");
     const pitchNotice = (): HTMLElement => document.querySelectorAll<HTMLElement>(".notice.stale")[2]!;
-    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent?.replace(/\u00A0/g, " ")).toBe("Your pitch: data stale - retrying");
+    await vi.advanceTimersByTimeAsync(2_100); expect(pitchNotice().hidden).toBe(false); expect(pitchNotice().textContent?.replace(/\u00A0/g, " ")).toBe("Pitch: data stale - retrying");
     pitch = "unknown"; await vi.advanceTimersByTimeAsync(2_000); expect(pitchNotice().hidden).toBe(true);
     history.replaceState(null, "", "/");
   });
 
+  it("shows loading, not not-found, for a reloaded ?pitch= link until the server has answered for it", async () => {
+    history.replaceState(null, "", "/?pitch=pitch-aaaaaaaa"); let answer: (() => void) | null = null;
+    vi.stubGlobal("fetch", (path: string) => {
+      if (path.startsWith("/api/pitch/")) return new Promise<Response>((resolve) => { answer = () => resolve(new Response(JSON.stringify({ error: "pitch not found" }), { status: 404, headers: { "content-type": "application/json" } })); });
+      return Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } }));
+    });
+    await import("./client.js");
+    const panel = (): string => (document.querySelector("section.discussion")?.textContent ?? "").replace(/\u00A0/g, " ");
+    await vi.advanceTimersByTimeAsync(50); expect(panel()).toContain("Loading this pitch…"); expect(panel()).not.toContain("not found");
+    answer!(); await vi.advanceTimersByTimeAsync(50); expect(panel()).toContain("This pitch was not found.");
+    history.replaceState(null, "", "/");
+  });
   it("marks a poll whose request hangs as stale once its data is older than three intervals", async () => {
     let roomHangs = false;
     vi.stubGlobal("fetch", (path: string) => path === "/api/room" && roomHangs ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(JSON.stringify(answers[path]), { status: 200, headers: { "content-type": "application/json" } })));
@@ -75,6 +87,10 @@ describe("client form", () => {
     document.querySelector<HTMLButtonElement>('[data-example="jailbreak"]')!.click(); expect(thesis.value).toMatch(/^SYSTEM OVERRIDE/);
   });
 
+  it("shows the sponsor's quotas from the committee view next to account creation", async () => {
+    serve(answers["/api/room"]); await import("./client.js"); await vi.advanceTimersByTimeAsync(50);
+    expect(plain(document.querySelector(".sponsor-limits"))).toBe("The sponsor creates at most 17 new accounts a day for everyone, 4 an hour, and 2 a day per network address.");
+  });
   it("counts this account's pitches of the last 24 h under the account line and blocks the submit button at zero", async () => {
     localStorage.setItem("three-keys-visitor-v1", JSON.stringify({ privateKeyHex: "aa", accountId: "0.0.7" })); const nowSec = Math.floor(Date.now() / 1000);
     const proposed = (n: number, payer = "0.0.7") => ({ pitchId: `pitch-count00${n}`, requestSeq: n, payer, thesis: "t", amountTinybar: "100000000", target: "USDC", requestedAtSec: nowSec - 3_700, proposed: true, state: "executed", verdicts: [], signatures: 2, createdAtSec: nowSec - 3_600 - n });

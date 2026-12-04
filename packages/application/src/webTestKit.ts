@@ -32,7 +32,7 @@ export function fakeMirror(overrides: Partial<MirrorPort> = {}): CountingMirror 
   const calls = { total: 0 };
   const base: MirrorPort = {
     getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n,
-    treasuryBalanceTinybar: async () => 1_000_000_000_000n, accountBalanceTinybar: async () => 1_000_000_000_000n, accountIdByEvmAddress: async () => null,
+    treasuryBalanceTinybar: async () => 1_000_000_000_000n, accountBalanceTinybar: async () => 1_000_000_000_000n, 
     accountKey: async () => null, topicSubmitKey: async () => null, topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [],
     topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => false, transactionById: async () => null, scheduledInnerResult: async () => null,
     latestTransactionTimestamp: async () => 0n, simulateContractCall: async () => ({ ok: true }),

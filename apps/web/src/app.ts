@@ -2,11 +2,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { ServiceError, type HealthSnapshot, type MarketSnapshot, type RoomPitch, type RoomSnapshot, type SlidingWindowLimiter, type VisitorInput, type WebCommittee } from "@three-keys/application";
 import { clientAddress, ipLimitKey } from "@three-keys/domain";
 import { readStatic } from "./static.js";
-import type { CommitteeView } from "./views.js";
+import type { AccountLimits, CommitteeView } from "./views.js";
 
 /** Everything the HTTP layer may touch. Reads are in-memory snapshots; only onboarding and relay do network work. */
 export type AppDeps = {
   nowMs: () => number; publicDir: string; trustedProxies: string[]; powBits: number; pitchRange: { minTinybar: string; maxTinybar: string }; apiLimiter: SlidingWindowLimiter;
+  /** Shown next to account creation; main.ts passes the values it gives Onboarding, so the page never states another number. */
+  accountLimits: AccountLimits;
   committee: () => { committee: WebCommittee | null; reason: string; matched: boolean };
   market: () => MarketSnapshot; health: () => HealthSnapshot; room: () => RoomSnapshot; pitch: (pitchId: string) => RoomPitch | null;
   accounts: () => { counts: { hour: number; day: number; total: number }; asOf: number | null };
@@ -40,7 +42,7 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
 export function createApp(deps: AppDeps): (request: IncomingMessage, response: ServerResponse) => Promise<void> {
   const committeeView = (): CommitteeView => {
     const watched = deps.committee(); const market = deps.market(); const room = deps.room();
-    const base = { ready: watched.committee !== null && watched.matched, reason: watched.reason, asOf: watched.committee?.resolvedAt ?? null, ...market, limits: room.limits, pitchRange: deps.pitchRange };
+    const base = { ready: watched.committee !== null && watched.matched, reason: watched.reason, asOf: watched.committee?.resolvedAt ?? null, ...market, limits: room.limits, pitchRange: deps.pitchRange, accountLimits: deps.accountLimits };
     if (watched.committee === null) return base;
     const { members, treasuryAccountId, topics } = watched.committee;
     return { ...base, committee: { treasuryAccountId, topics, members: members.map((member) => ({ name: member.name, label: member.label, vendor: member.vendor, model: member.model, hederaAccount: member.hederaAccount, hederaPubkey: member.hederaPubkey, agentContext: member.agentContext.slice(0, 600), ...(member.lastVerdict === undefined ? {} : { lastVerdict: member.lastVerdict }), ...(member.resolver === undefined ? {} : { resolver: member.resolver }) })) } };

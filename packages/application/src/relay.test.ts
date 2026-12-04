@@ -48,7 +48,13 @@ describe("Relay checks", () => {
   });
   it("rejects JSON that is not a valid pitch", async () => {
     const h = harness({ decoded: decoded({ message: bytes(pitch("100000000", { extra: 1 })) }) });
-    expect(await rejection(h.relay.submit(input, null))).toMatchObject({ status: 400, message: "pitch is invalid" });
+    expect(await rejection(h.relay.submit(input, null))).toMatchObject({ status: 400, message: "pitch is invalid: pitch must be an object with only pitchId, action and thesis" });
+  });
+  it("names the parser's own reason for an invalid pitch and never echoes the visitor's input", async () => {
+    const h = harness({ decoded: decoded({ message: bytes({ ...pitch(), pitchId: "<b>VISITOR-TEXT</b>" }) }) });
+    const error = await rejection(h.relay.submit(input, null));
+    expect(error).toMatchObject({ status: 400, message: "pitch is invalid: pitchId must be 8-64 lowercase letters, digits or hyphens" });
+    expect(error.message).not.toContain("VISITOR-TEXT");
   });
   it("rejects an amount below the minimum", async () => {
     const h = harness({ decoded: decoded({ message: bytes(pitch("99999999")) }) });
