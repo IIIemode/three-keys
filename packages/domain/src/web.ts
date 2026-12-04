@@ -102,7 +102,12 @@ export function requestState(requestAtSec: number, proposed: boolean, nowMs: num
   return Math.floor(nowMs / 1000) - requestAtSec > maxRequestAgeSec + 60 ? "notProposed" : "waiting";
 }
 
-export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; executedAtSec?: number };
+/**
+ * One proposed schedule as the panel counts it against the treasury cap.
+ * `committed`: the proposer and the agents hold its value against the cap; the hold lasts until `holdUntilSec` (expiry + 60 s), or with no known end when the expiry is unknown.
+ * `executedAtSec`: a swap whose success debit may still be on its way; it stays counted until the debit list reaches this second.
+ */
+export type ProposedSchedule = { atMs: number; amountTinybar: bigint; committed: boolean; holdUntilSec?: number; executedAtSec?: number };
 export type RoomLimitConfig = { maxSchedulesPerHour: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; dailyCapTinybar: bigint; minPitchTinybar: bigint; maxPitchTinybar: bigint };
 export type RoomLimits = { schedulesLastHour: number; maxSchedulesPerHour: number; schedulesToday: number; maxSchedulesPerDay: number; maxProposalsPerPayerPerDay: number; treasurySpentTodayTinybar: string; dailyCapTinybar: string; nextSlotAtMs: number | null };
 
@@ -111,39 +116,42 @@ const HOUR = 3_600_000; const DAY = 86_400_000;
 export type TreasuryDebit = { atSec: number; tinybar: bigint };
 
 /**
- * Proposer limits seen from the public side. The treasury cap is spent the way the policy counts it: every treasury debit
- * of the last 24 h on the mirror node (swap value plus the fees of executing it), plus the value of schedules still open.
- * The cap frees as those debits leave the 24 h window, so the next slot is timed by debit times, not schedule times.
- * An executed schedule stays in the open sum until the debit list reaches its execution second (a failed swap leaves at once:
- * the debit list and the policy take only successful transactions, so it never arrives there): a debit read that lags the schedule read, or fails, can only overstate the spend, never understate it.
- * When open schedules alone keep the spend over the cap after every debit has left the window, the next slot is now + 24 h:
- * an open schedule that executes debits now or later and frees its value no earlier than 24 h after that, one that expires
- * frees sooner, so the later bound never names a slot before those open schedules can free one.
- *
- * This is not the proposer's count, and it does not need to be. The proposer (`proposer.ts`) adds the value of its own
- * journal's published, executed, failed-swap and rejected proposals until their expiry + 60 s, and each agent reserves a
- * final yes until the expiry + 60 s; both read journals the public page never sees. The panel sees only mirror data, so it
- * keeps an open or executed schedule counted until the debit list covers it: it may drop an executed schedule earlier than
- * the proposer does, but only once the real debit (swap value plus fees) has replaced it, so its spend figure never falls
- * below what the policy counts. Its next slot can still come earlier than the proposer's: the proposer keeps an executed or
- * rejected proposal counted until expiry + 60 s, so a pitch sent at the slot the panel names may wait in the queue (not be
- * skipped) for up to one schedule lifetime.
+ * Proposer limits seen from the public side. The treasury cap is spent the way the proposer counts it (`proposer.ts:186`, the
+ * `outstanding` sum): every treasury debit of the last 24 h on the mirror node (swap value plus the
+ * fees of executing it), plus the value of every proposal it still holds - published, executed, failed-swap and rejected -
+ * until its expiry + 60 s; each agent reserves a final yes over the same span. So an executed swap counts twice for a while
+ * (its hold and its debit), exactly as the proposer counts it, and a failed or rejected one counts until its hold ends.
+ * An executed schedule also stays counted past its hold while the debit list has not reached its execution second, and a
+ * schedule of unknown expiry that is not final stays counted: a lagging or failed read can only overstate the spend.
+ * The next slot walks the releases in time order (a hold at its expiry + 60 s, a debit when it leaves the 24 h window) until
+ * a minimum pitch fits under the cap. When it never fits, held value with no known release keeps the cap and the slot is
+ * now + 24 h, the conservative bound: an open schedule of unknown expiry that executes debits now or later, and an executed
+ * one whose debit the list has not shown yet frees its value within 24 h of its execution.
  */
 export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, debits: readonly TreasuryDebit[]): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);
   const hour = day.filter((item) => item.atMs > nowMs - HOUR);
-  const window = debits.filter((debit) => debit.atSec >= Math.floor(nowMs / 1000) - DAY / 1000).sort((a, b) => a.atSec - b.atSec);
+  const nowSec = Math.floor(nowMs / 1000);
+  const window = debits.filter((debit) => debit.atSec >= nowSec - DAY / 1000);
   const latestDebitSec = debits.reduce((latest, debit) => Math.max(latest, debit.atSec), Number.NEGATIVE_INFINITY);
-  const open = day.filter((item) => item.committed && (item.executedAtSec === undefined || item.executedAtSec > latestDebitSec)).reduce((sum, item) => sum + item.amountTinybar, 0n);
-  const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + open;
+  const releases = window.map((debit) => ({ atMs: debit.atSec * 1000 + DAY, tinybar: debit.tinybar }));
+  let held = 0n;
+  for (const item of day) {
+    const awaitingDebit = item.executedAtSec !== undefined && item.executedAtSec > latestDebitSec;
+    const holding = item.committed && (item.holdUntilSec === undefined || nowSec <= item.holdUntilSec);
+    if (!awaitingDebit && !holding) continue;
+    held += item.amountTinybar;
+    // Only a hold with a known end and no debit still due releases on its own; the rest stay for the fallback below.
+    if (!awaitingDebit && item.holdUntilSec !== undefined) releases.push({ atMs: item.holdUntilSec * 1000, tinybar: item.amountTinybar });
+  }
+  const spent = window.reduce((sum, debit) => sum + debit.tinybar, 0n) + held;
   const frees: number[] = [];
   if (hour.length >= config.maxSchedulesPerHour) frees.push(hour[hour.length - config.maxSchedulesPerHour]!.atMs + HOUR);
   if (day.length >= config.maxSchedulesPerDay) frees.push(day[day.length - config.maxSchedulesPerDay]!.atMs + DAY);
   if (spent + config.minPitchTinybar > config.dailyCapTinybar) {
     let left = spent; let at: number | null = null;
-    // Open schedules free nothing until they settle, so only debits leaving the window count down.
-    for (const debit of window) { left -= debit.tinybar; at = debit.atSec * 1000 + DAY; if (left + config.minPitchTinybar <= config.dailyCapTinybar) break; }
-    // Still over the cap with every debit gone: the open schedules hold it, and one that executes frees its value no earlier than now + 24 h.
+    for (const release of releases.sort((a, b) => a.atMs - b.atMs)) { left -= release.tinybar; at = release.atMs; if (left + config.minPitchTinybar <= config.dailyCapTinybar) break; }
+    // Still over the cap with every release gone: held value with no known end keeps it, and frees no earlier than now + 24 h.
     frees.push(at !== null && left + config.minPitchTinybar <= config.dailyCapTinybar ? at : nowMs + DAY);
   }
   return { schedulesLastHour: hour.length, maxSchedulesPerHour: config.maxSchedulesPerHour, schedulesToday: day.length, maxSchedulesPerDay: config.maxSchedulesPerDay, maxProposalsPerPayerPerDay: config.maxProposalsPerPayerPerDay, treasurySpentTodayTinybar: spent.toString(), dailyCapTinybar: config.dailyCapTinybar.toString(), nextSlotAtMs: frees.length === 0 ? null : Math.max(...frees) };

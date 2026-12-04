@@ -25,12 +25,22 @@ const EXPIRY_GRACE_SEC = 10;
 function decode(message: TopicMessage): unknown | null { try { return JSON.parse(new TextDecoder().decode(Buffer.from(message.messageBase64, "base64"))); } catch { return null; } }
 function seconds(timestamp: string): number | null { const match = /^(\d+)(?:\.\d+)?$/.exec(timestamp); return match === null ? null : Number(match[1]); }
 /**
- * States whose amount may still reach the treasury debits: open schedules, and executed ones until the debit list reaches
- * their execution second. A failed swap is not counted: its transaction did not succeed, so it never enters the success-only
- * debit list the policy counts (`treasuryDebitsLast24h`), and keeping its value would close the form for 24 h for nothing.
+ * States whose value the proposer and the agents still hold against the cap until expiry + 60 s (`proposer.ts:186`):
+ * open schedules and every final one but `expired` (a failed swap or a rejected schedule too, though neither ever enters
+ * the success-only debit list). `notProposed` and `expired` never count.
  */
 function committedState(state: RoomPitchState): boolean {
-  return state === "executed" || state === "settling" || state === "deliberating" || state === "rejecting";
+  return state === "deliberating" || state === "settling" || state === "rejecting" || state === "executed" || state === "swapFailed" || state === "rejected";
+}
+/**
+ * The panel's view of one schedule's claim on the cap. A final schedule of unknown expiry holds nothing (its hold has no
+ * end the panel could name); an open one of unknown expiry holds with no end. An executed or settling swap also carries its
+ * execution second, so it stays counted until the debit list reaches it.
+ */
+function capClaim(pitch: RoomPitch): { committed: boolean; holdUntilSec?: number; executedAtSec?: number } {
+  const known = pitch.expirationSec !== undefined;
+  const committed = committedState(pitch.state) && (known || !isTerminalState(pitch.state));
+  return { committed, ...(known ? { holdUntilSec: pitch.expirationSec! + 60 } : {}), ...(pitch.state === "executed" || pitch.state === "settling" ? executedAt(pitch.executedTimestamp) : {}) };
 }
 /** The execution second by string parsing: `Number("S.999999999")` rounds up to `S+1` and would keep a debited swap in the open sum. */
 function executedAt(timestamp: string | undefined): { executedAtSec?: number } {
@@ -74,7 +84,7 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: committedState(pitch.state), ...executedAt(pitch.executedTimestamp) }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), ...capClaim(pitch) }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },
