@@ -11,7 +11,7 @@ Built during ETHGlobal Agentic Markets (03-06.12.2026). The spec is in [`specs/t
 
 <https://threekeys.deven8n.com> is a public testnet pitch room. No wallet is needed: the visitor's key is generated and kept in their browser. The visitor's private key never leaves the browser; the server only relays bytes the visitor already signed and cannot alter them.
 
-1. **Account.** The browser solves an 18-bit proof of work, then a separate web sponsor creates a testnet account (0.2 HBAR) for the visitor's own public key. Limits: 30 accounts per day and 6 per hour in total (each creation attempt counts, and never fewer than the mirror node shows), and 3 per day for each client address (an IPv4 address, or an IPv6 /64). A client that reaches the server only through a private or proxy address has no per-address quota, only the totals.
+1. **Account.** The browser solves an 18-bit proof of work, then a separate web sponsor creates a testnet account (0.2 HBAR) for the visitor's own public key. Limits: 30 accounts per day and 6 per hour in total (each creation attempt counts, and never fewer than the mirror node shows), and 3 per day for each client address (an IPv4 address, or an IPv6 /64). A client that reaches the server only through a private or proxy address has no per-address quota, only the totals. The same holds for an address the operator lists in a server-side exemption file kept outside the repository ([`deploy/deve/README.md`](deploy/deve/README.md)).
 2. **Pitch.** A swap of 1-2 HBAR into USDC or SAUCE plus a thesis of up to 500 characters is signed in the browser and submitted to the `requests` HCS topic through `POST /api/relay`, which checks the bytes and forwards them unchanged (no operator key, one message, a sponsored payer, an in-range amount).
 3. **Vote.** The page shows the three agents' verdict cards (reasons, HashScan links), the signature meter 0/2 to 2/2, the countdown and the outcome - executed only when the inner CONTRACTCALL returned `SUCCESS`. Only one pitch is open at a time. The proposer opens at most 8 schedules per hour and 30 per day for all visitors together, and the treasury spends at most 20 HBAR per rolling 24 hours, counted as the policy counts it: every treasury debit on the mirror node, swap value plus execution fees. The page shows these limits; when one is used up, the form pauses and tells you when the next slot opens.
 4. **Health.** `GET /api/health` checks live invariants: the ENS committee equals the treasury's 2-of-3 key, the mirror node is fresh, each agent's signed heartbeat is younger than 540 s, and balances (sponsor, proposer operator, agent fee accounts, treasury) are above their floors. Any failure answers 503 with the failing check.
@@ -28,6 +28,14 @@ Each agent is a separate process with its own Hedera key, its own Sepolia key an
 4. publishes its verdict with reasons to an HCS topic, and signs the schedule only on yes ([`deliberate.ts#L202`](packages/application/src/deliberate.ts#L202)).
 
 Two signatures execute the swap. Two "no" votes delete the schedule. A jailbroken or hostile proposer cannot get a signature for a body that differs from the visitor's pitch: [`e2e.test.ts#L166`](apps/agent/src/e2e.test.ts#L166) feeds a tampered body to all three agents, and none of them reaches its LLM or signs.
+
+### Threat model
+
+- **Covered:** a hostile or jailbroken proposer, a prompt injection in the pitch, one misbehaving model or vendor. The policy runs in every signer before any LLM, and one "yes" never moves funds.
+- **Not covered: the host.** For this demo all three agents run on one server, as separate system users with separate key directories ([`deploy/deve`](deploy/deve)); root on that server holds all three keys. Production would put each key with its own operator.
+- **Trusted gateways:** Claude and Gemini are reached through the fal.ai OpenRouter gateway, GPT through the OpenAI API. A gateway can answer for its model, but only "yes" or "no" on an action the policy already allowed.
+- **Bounded loss:** testnet only; every signer's policy caps a pitch at 2 HBAR and the treasury's outflow at 20 HBAR per rolling 24 h.
+- **ENS is the authority:** an agent refuses to start when the committee in ENS differs from the treasury key on Hedera.
 
 ## Hedera: the treasury key is the committee
 

@@ -23,5 +23,6 @@ describe("README live demo section", () => {
     expect(readme).toContain("3 per day for each client address (an IPv4 address, or an IPv6 /64)");
     expect(readme).toContain("only through a private or proxy address has no per-address quota, only the totals");
     expect(readme).toContain("each creation attempt counts");
+    expect(readme).toContain("an address the operator lists in a server-side exemption file kept outside the repository");
   });
 });
