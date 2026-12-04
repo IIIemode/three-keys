@@ -1,4 +1,4 @@
-import { bodyHash, canonicalJson, evaluatePolicy, parsePitch as domainParsePitch, proposalEnvelopeJson, proposerMinOut, tally, type PolicyConfig, type ScheduledSwapBody } from "@three-keys/domain";
+import { bodyHash, canonicalJson, evaluatePolicy, parsePitch as domainParsePitch, parseVerdictEnvelope, proposalEnvelopeJson, proposerMinOut, tally, type PolicyConfig, type ScheduledSwapBody } from "@three-keys/domain";
 import type { ClockPort, CommitteeMember, DexPort, MarketDeskPort, MirrorPort, ProposalRecord, ProposerJournal, ProposerJournalPort, ProposerLedgerPort, ScheduleDecoderPort, VerdictVerifierPort } from "./ports.js";
 
 export type ProposerConfig = {
@@ -42,14 +42,6 @@ function recordScheduledOutcome(record: ProposalRecord, outcome: string): void {
 function sameBuiltBody(left: ScheduledSwapBody, right: ScheduledSwapBody): boolean {
   return canonicalJson({ ...left, scheduleId: "ignored" }) === canonicalJson({ ...right, scheduleId: "ignored" });
 }
-function validVerdict(value: unknown): value is { payload: { v: 1; agent: string; pitchId: string; scheduleId: string; bodyHash: string; vote: "yes" | "no"; reasons: string[]; atMs: number }; sig: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value) || Object.keys(value).sort().join(",") !== "payload,sig") return false;
-  const record = value as Record<string, unknown>; const payload = record.payload;
-  if (typeof record.sig !== "string" || !/^[0-9a-f]{128}$/i.test(record.sig) || typeof payload !== "object" || payload === null || Array.isArray(payload)) return false;
-  const p = payload as Record<string, unknown>;
-  return Object.keys(p).sort().join(",") === "agent,atMs,bodyHash,pitchId,reasons,scheduleId,v,vote" && p.v === 1 && typeof p.agent === "string" && typeof p.pitchId === "string" && typeof p.scheduleId === "string" && typeof p.bodyHash === "string" && (p.vote === "yes" || p.vote === "no") && Array.isArray(p.reasons) && p.reasons.every((reason) => typeof reason === "string") && Number.isSafeInteger(p.atMs);
-}
-
 /** Durable, single-flight proposer state machine. Every external unreadable value throws and is retried next tick. */
 export class Proposer {
   private readonly config: ProposerConfig;
@@ -130,8 +122,8 @@ export class Proposer {
     for (const message of messages) {
       journal.verdictCursor = Math.max(journal.verdictCursor, message.sequenceNumber);
       if (message.chunkTotal !== 1) continue;
-      const parsed = decodeMessage(message.messageBase64);
-      if (!validVerdict(parsed)) { this.log(`ignored invalid verdict ${message.sequenceNumber}`); continue; }
+      const parsed = parseVerdictEnvelope(decodeMessage(message.messageBase64));
+      if (parsed === null) { this.log(`ignored invalid verdict ${message.sequenceNumber}`); continue; }
       const member = this.deps.committee.find((candidate) => candidate.label === parsed.payload.agent);
       const payloadJson = canonicalJson(parsed.payload);
       if (member === undefined || !this.deps.verifier.verify(member.hederaPubkey, payloadJson, parsed.sig)) { this.log(`ignored unverifiable verdict ${message.sequenceNumber}`); continue; }
