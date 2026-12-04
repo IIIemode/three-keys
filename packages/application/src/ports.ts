@@ -84,6 +84,12 @@ export interface ClockPort {
   nowMs(): number;
 }
 
+/** Web onboarding ports. No SDK, filesystem, or HTTP belongs in this use case. */
+export interface SponsorLedgerPort { createVisitor(publicKey: string): Promise<string>; }
+export interface VisitorStorePort { accountFor(publicKey: string): Promise<string | null>; save(publicKey: string, accountId: string): Promise<void>; }
+export interface IpLimitStorePort { read(): Promise<Record<string, number[]>>; save(value: Record<string, number[]>): Promise<void>; }
+export interface AccountCreateCounterPort { createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number>; }
+
 export interface ScheduleDecoderPort {
   decode(schedule: MirrorSchedule): { body: ScheduledSwapBody } | { error: string };
 }

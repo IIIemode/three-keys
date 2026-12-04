@@ -2,6 +2,7 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { parsePitch, type SwapTarget } from "./action.js";
+import { validPow } from "./web.js";
 
 /** Browser and CLI share this closed request builder. */
 export function buildPitch(target: SwapTarget, hbar: string, thesis: string, id: string): { pitchId: string; action: { kind: "swap"; to: SwapTarget; amountTinybar: string }; thesis: string } {
@@ -19,11 +20,7 @@ export function validCompressedSecp256k1(publicKey: string): boolean {
 }
 
 export function powIsValid(salt: string, publicKey: string, nonce: string, bits: number): boolean {
-  if (!Number.isSafeInteger(bits) || bits < 0 || bits > 256 || typeof nonce !== "string" || nonce.length > 128) return false;
-  const hash = sha256(new TextEncoder().encode(`${salt}:${publicKey}:${nonce}`));
-  let remaining = bits;
-  for (const byte of hash) { if (remaining <= 0) return true; const zeros = byte === 0 ? 8 : Math.clz32(byte) - 24; if (zeros < remaining) return false; remaining -= zeros; }
-  return remaining <= 0;
+  return typeof nonce === "string" && validPow(salt, publicKey, nonce, bits);
 }
 
 export function sha256HexBytes(input: string): string { return bytesToHex(sha256(new TextEncoder().encode(input))); }

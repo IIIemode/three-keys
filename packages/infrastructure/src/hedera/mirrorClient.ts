@@ -320,6 +320,14 @@ export class MirrorClient implements MirrorPort {
     return consensusSec(transactions[0]!.consensus_timestamp);
   }
 
+  /** Counts only successful CryptoCreate records paid by the web sponsor. */
+  async createdBySponsorSince(sponsorAccountId: string, sinceMs: number): Promise<number> {
+    if (!/^0\.0\.\d+$/.test(sponsorAccountId) || !Number.isSafeInteger(sinceMs)) throw new Error("account-create query is invalid");
+    const since = Math.floor(sinceMs / 1000);
+    const transactions = await this.pages(`/api/v1/transactions?account.id=${encodeURIComponent(sponsorAccountId)}&timestamp=gte:${since}&transactiontype=CRYPTOCREATEACCOUNT&result=success&limit=100&order=asc`, "transactions");
+    return transactions.filter((transaction) => transaction.name === "CRYPTOCREATEACCOUNT" && transaction.result === "SUCCESS" && typeof transaction.transaction_id === "string" && transaction.transaction_id.startsWith(`${sponsorAccountId}-`)).length;
+  }
+
   async simulateContractCall(input: { from: string; to: string; valueTinybar: bigint; data: string }): Promise<{ ok: true } | { ok: false; reason: string }> {
     const response = await this.request(url(this.base, "/api/v1/contracts/call"), {
       method: "POST", headers: { "content-type": "application/json" },

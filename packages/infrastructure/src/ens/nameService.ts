@@ -2,7 +2,7 @@ import type { CommitteeMember, NameServicePort } from "@three-keys/application";
 import { createPublicClient, http, type PublicClient } from "viem";
 import { sepolia } from "viem/chains";
 
-type Client = Pick<PublicClient, "getEnsText">;
+type Client = Pick<PublicClient, "getEnsText"> & { getEnsAddress?: PublicClient["getEnsAddress"] };
 
 export class EnsNameService implements NameServicePort {
   private readonly client: Client;
@@ -21,6 +21,8 @@ export class EnsNameService implements NameServicePort {
     const labels = (await this.text(parentName, "committee")).split(",").map((label) => label.trim()).filter(Boolean);
     const members = await Promise.all(labels.map(async (label) => {
       const name = `${label}.${parentName}`;
+      const lastVerdict = await this.client.getEnsText({ name, key: "last-verdict" });
+      const resolver = this.client.getEnsAddress === undefined ? null : await this.client.getEnsAddress({ name });
       return {
         name, label,
         hederaPubkey: await this.text(name, "hedera-pubkey"),
@@ -28,6 +30,8 @@ export class EnsNameService implements NameServicePort {
         vendor: await this.text(name, "vendor"),
         model: await this.text(name, "model"),
         agentContext: await this.text(name, "agent-context"),
+        ...(lastVerdict === null || lastVerdict === "" ? {} : { lastVerdict }),
+        ...(resolver === null ? {} : { resolver }),
       };
     }));
     const heartbeats = await this.client.getEnsText({ name: parentName, key: "hcs-heartbeats" });
