@@ -4,6 +4,8 @@ The web release is deliberately separate from the agent tree. Agents and the pro
 
 Runtime facts (`deploy/web.json`): the service runs as `tk-web`, binds `172.20.0.1:8795` (the Docker bridge address, never a public interface), keeps state in `/var/lib/three-keys/web` (`visitors.json`, `create-attempts.json`, `ip-counts.json`), and reads only one key, the sponsor key at `/etc/three-keys/keys/web/hedera.key`. No agent key, no `HEDERA_OPERATOR_KEY` and no environment file reaches this unit; the proposer's limits are read from `deploy/proposer.json` inside the web tree. Public URL: `https://threekeys.deven8n.com` (A record to the server, no AAAA). The first name, `threekeys.204-168-213-187.sslip.io`, stays as a permanent redirect so old links keep working.
 
+Per-IP quota exemption (optional, outside git): `quotaExemptPath` in `deploy/web.json` points at `/etc/three-keys/web-quota-exempt.json`, shaped like `deploy/web-quota-exempt.example.json` (`{"addresses": ["<ip or cidr>"]}`). Addresses listed there skip only the per-IP account quota (`accountsPerIpPerDay`); the global hourly and daily quotas still apply, and unlike `trustedProxies` they gain no trust for `X-Forwarded-For`. The file lives on the server only, so an operator address never reaches the public repository; a release does not touch it. No file means no exemption, a malformed one stops the start, and the start log shows only how many addresses were read. Install it as `root:tk-web 0640`, restart `three-keys-web`; delete it and restart to lift the exemption.
+
 ## First run
 
 1. `bash deploy/deve/deploy-web.sh init` - creates user `tk-web`, `/var/lib/three-keys/web` (700) and `/etc/three-keys/keys/web` (500). Idempotent.

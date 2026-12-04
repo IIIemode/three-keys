@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { CommitteeWatcher, HealthMonitor, MarketWatcher, Onboarding, Relay, RoomIndexer, ServiceError, SlidingWindowLimiter, SponsorAccountCounts } from "@three-keys/application";
 import { EnsNameService, FileIpLimitStore, FileVisitorStore, HederaRelayLedger, HederaSponsorLedger, HederaVerdictVerifier, HmacChallenges, keyFileIsSafe, MirrorClient, MirrorError, SdkRelayDecoder, UniswapMarketDesk } from "@three-keys/infrastructure";
 import { createApp } from "./app.js";
-import { loadProposerFacts, parseConfig, type WebConfig } from "./config.js";
+import { loadProposerFacts, parseConfig, quotaExemptions, type WebConfig } from "./config.js";
 
 const root = join(fileURLToPath(new URL("../../..", import.meta.url)));
 const clock = { nowMs: Date.now };
@@ -30,6 +30,8 @@ export function every(name: string, intervalMs: number, cycle: () => Promise<voi
 export async function start(config: WebConfig): Promise<Server> {
   await mkdir(config.dataDir, { recursive: true, mode: 0o700 });
   const facts = await loadProposerFacts(config.proposerConfigPath, root);
+  const exemptProxies = await quotaExemptions(config);
+  console.log(`[web] per-IP quota exemptions beyond trusted proxies: ${exemptProxies.length - config.trustedProxies.length}`); // a count only: the addresses stay off the log
   const mirror = new MirrorClient(config.mirrorUrl); const verifier = new HederaVerdictVerifier();
 
   const watcher = new CommitteeWatcher({ names: [new EnsNameService(config.ensRpcUrl), new EnsNameService(config.ensBackupRpcUrl)], mirror, parentName: config.parentEnsName, nowMs: clock.nowMs });
@@ -41,7 +43,7 @@ export async function start(config: WebConfig): Promise<Server> {
 
   const challenges = new HmacChallenges(clock.nowMs); const visitors = new FileVisitorStore(join(config.dataDir, "visitors.json"), join(config.dataDir, "create-attempts.json"));
   const sponsorKey = async (): Promise<string> => { if (!(await keyFileIsSafe(config.sponsorKeyPath))) throw new ServiceError("sponsor key unavailable", 503); return (await readFile(config.sponsorKeyPath, "utf8")).trim(); };
-  const onboarding = new Onboarding({ sponsor: new HederaSponsorLedger({ sponsorAccountId: config.sponsorAccountId, loadKey: sponsorKey, initialHbar: config.visitorInitialHbar }), lookup: { sponsoredAccountFor: (publicKey) => mirror.sponsoredAccountFor(publicKey, config.sponsorAccountId), accountCreateResult: (transactionId) => mirror.accountCreateResult(transactionId), mirrorLatestSec: () => mirror.latestTransactionTimestamp() }, visitors, ips: new FileIpLimitStore(join(config.dataDir, "ip-counts.json")), counts: accounts, challenges, clock, accountsPerHour: config.accountsPerHour, accountsPerDay: config.accountsPerDay, accountsPerIpPerDay: config.accountsPerIpPerDay, powBits: config.powBits, exemptProxies: config.trustedProxies });
+  const onboarding = new Onboarding({ sponsor: new HederaSponsorLedger({ sponsorAccountId: config.sponsorAccountId, loadKey: sponsorKey, initialHbar: config.visitorInitialHbar }), lookup: { sponsoredAccountFor: (publicKey) => mirror.sponsoredAccountFor(publicKey, config.sponsorAccountId), accountCreateResult: (transactionId) => mirror.accountCreateResult(transactionId), mirrorLatestSec: () => mirror.latestTransactionTimestamp() }, visitors, ips: new FileIpLimitStore(join(config.dataDir, "ip-counts.json")), counts: accounts, challenges, clock, accountsPerHour: config.accountsPerHour, accountsPerDay: config.accountsPerDay, accountsPerIpPerDay: config.accountsPerIpPerDay, powBits: config.powBits, exemptProxies });
   const relay = new Relay({ decoder: new SdkRelayDecoder(), ledger: new HederaRelayLedger(), visitors, perIp: new SlidingWindowLimiter(config.relayPerIpPerHour, 3_600_000), requestsTopic: () => matchedCommittee()?.topics.requests ?? "", pitchMinTinybar: BigInt(config.pitchMinTinybar), pitchMaxTinybar: BigInt(config.pitchMaxTinybar), nowMs: clock.nowMs });
 
   const app = createApp({ nowMs: clock.nowMs, publicDir: join(root, "apps/web/public"), trustedProxies: config.trustedProxies, powBits: config.powBits, pitchRange: { minTinybar: config.pitchMinTinybar, maxTinybar: config.pitchMaxTinybar }, apiLimiter: new SlidingWindowLimiter(120, 60_000), committee: () => watcher.snapshot(), market: () => market.snapshot(), health: () => health.snapshot(), room: () => indexer.snapshot(), pitch: (id) => indexer.pitch(id), accounts: () => accounts.snapshot(), challenges, onboarding, relay });

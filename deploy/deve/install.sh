@@ -48,7 +48,12 @@ export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export CI=true
 corepack pnpm --dir "${APP}" install --frozen-lockfile
 if [[ ${DEPS_ONLY} == true ]]; then exit 0; fi
-for name in fal.env openai.env; do [[ -f "/etc/three-keys/${name}" ]] || { echo "missing /etc/three-keys/${name}" >&2; exit 1; }; done
+# Paid API keys: a regular root-owned file readable by root only, or the agents would share it with every local user.
+for name in fal.env openai.env; do
+  file="/etc/three-keys/${name}"
+  [[ -f ${file} && ! -L ${file} ]] || { echo "missing ${file}" >&2; exit 1; }
+  [[ $(stat -c '%U %a' "${file}") =~ ^root\ [46]00$ ]] || { echo "${file} must be owned by root with mode 600 or 400" >&2; exit 1; }
+done
 ln -sfn fal.env /etc/three-keys/claude.llm.env
 ln -sfn fal.env /etc/three-keys/gemini.llm.env
 ln -sfn openai.env /etc/three-keys/gpt.llm.env

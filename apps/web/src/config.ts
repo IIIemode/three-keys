@@ -1,13 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import type { RoomLimitConfig } from "@three-keys/domain";
+import { parseIp, type RoomLimitConfig } from "@three-keys/domain";
 
 export type WebConfig = {
   parentEnsName: string; mirrorUrl: string; ensRpcUrl: string; ensBackupRpcUrl: string; ethereumPrimaryRpc: string; ethereumBackupRpc: string;
   sponsorAccountId: string; sponsorKeyPath: string; operatorAccountId: string; dataDir: string; bindHost: string; bindPort: number; publicUrl: string; trustedProxies: string[];
   visitorInitialHbar: string; accountsPerDay: number; accountsPerHour: number; accountsPerIpPerDay: number; powBits: number;
   pitchMinTinybar: string; pitchMaxTinybar: string; maxRequestAgeSec: number; relayPerIpPerHour: number; heartbeatMaxAgeSec: number;
-  sponsorMinHbar: number; operatorMinHbar: number; feeAccountMinHbar: number; proposerConfigPath: string;
+  sponsorMinHbar: number; operatorMinHbar: number; feeAccountMinHbar: number; proposerConfigPath: string; quotaExemptPath?: string;
 };
 
 const strings = ["parentEnsName", "mirrorUrl", "ensRpcUrl", "ensBackupRpcUrl", "ethereumPrimaryRpc", "ethereumBackupRpc", "sponsorAccountId", "sponsorKeyPath", "operatorAccountId", "dataDir", "bindHost", "publicUrl", "visitorInitialHbar", "proposerConfigPath"] as const;
@@ -27,7 +27,34 @@ export function parseConfig(raw: string): WebConfig {
   if (BigInt(value.pitchMinTinybar as string) > BigInt(value.pitchMaxTinybar as string)) throw new Error("pitch minimum exceeds maximum");
   if (!/^\d+(\.\d{1,8})?$/.test(value.visitorInitialHbar as string)) throw new Error("invalid visitorInitialHbar");
   if (!Array.isArray(value.trustedProxies) || value.trustedProxies.some((cidr) => typeof cidr !== "string" || !/^[0-9a-f.:]+(\/\d{1,3})?$/i.test(cidr))) throw new Error("invalid trustedProxies");
+  if (value.quotaExemptPath !== undefined && (typeof value.quotaExemptPath !== "string" || !isAbsolute(value.quotaExemptPath))) throw new Error("invalid quotaExemptPath");
   return value as unknown as WebConfig;
+}
+
+/**
+ * Addresses whose account creations carry no per-IP quota: the trusted proxies plus an optional server-side file outside git
+ * (`{"addresses": ["<ip or cidr>"]}`), so an operator's own address never lands in the public repository. A missing file is no
+ * exemption; an unreadable or malformed one stops the start. Errors never echo the file's contents.
+ */
+export async function quotaExemptions(config: Pick<WebConfig, "trustedProxies" | "quotaExemptPath">): Promise<string[]> {
+  if (config.quotaExemptPath === undefined) return [...config.trustedProxies];
+  let raw: string;
+  try { raw = await readFile(config.quotaExemptPath, "utf8"); } catch (cause) {
+    if ((cause as NodeJS.ErrnoException).code === "ENOENT") return [...config.trustedProxies];
+    throw new Error("quota exemption file is unreadable");
+  }
+  let addresses: unknown;
+  try { addresses = (JSON.parse(raw) as Record<string, unknown>).addresses; } catch { throw new Error("quota exemption file is not JSON"); }
+  if (!Array.isArray(addresses) || addresses.some((cidr) => !validCidr(cidr))) throw new Error("quota exemption file is invalid");
+  return [...config.trustedProxies, ...(addresses as string[])];
+}
+
+function validCidr(cidr: unknown): boolean {
+  if (typeof cidr !== "string") return false;
+  const [address, length, extra] = cidr.split("/");
+  const ip = parseIp(address ?? "");
+  if (ip === null || extra !== undefined) return false;
+  return length === undefined || (/^\d{1,3}$/.test(length) && Number(length) <= ip.bits);
 }
 
 export type ProposerFacts = { limits: Omit<RoomLimitConfig, "maxPitchTinybar">; maxPegDeviationBps: number; tokens: Array<{ symbol: "USDC" | "SAUCE"; tokenId: string }> };
