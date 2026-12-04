@@ -82,6 +82,9 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
   if (committee.topics.requests !== config.topics.requests || committee.topics.proposals !== config.topics.proposals || committee.topics.verdicts !== config.topics.verdicts) {
     deps.log("ENS topics != agent config topics"); return { ok: false, reason: "topics" };
   }
+  if (config.topics.heartbeats !== undefined && committee.topics.heartbeats !== config.topics.heartbeats) {
+    deps.log("ENS hcs-heartbeats != agent config heartbeats topic"); return { ok: false, reason: "topics" };
+  }
   const key = await deps.mirror.accountKey(config.treasuryId);
   const checked = checkCommitteeMatchesTreasury(committee.members.map((member) => member.hederaPubkey), key);
   if (!checked.ok) { deps.log("ENS committee != Hedera treasury key"); return { ok: false, reason: "committee" }; }
@@ -127,14 +130,14 @@ export async function keyFileIsSafe(path: string): Promise<boolean> {
 export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
 /** One failed tick (mirror 429/5xx, RPC timeout) is logged and retried on the next tick; it never ends the worker. */
-export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true, log: (message: string) => void = () => {}, heartbeat?: HeartbeatTopicPort, clock: ClockPort = { nowMs: Date.now }, heartbeatIntervalSec = 240): Promise<void> {
+export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean, log: (message: string) => void, heartbeat: HeartbeatTopicPort | null, clock: ClockPort = { nowMs: Date.now }, heartbeatIntervalSec = 240): Promise<void> {
   let lastHeartbeatMs: number | undefined;
   let heartbeatInFlight = false;
   while (shouldContinue()) {
     try {
       await runOnce();
       const nowMs = clock.nowMs();
-      if (heartbeat !== undefined && !heartbeatInFlight && (lastHeartbeatMs === undefined || nowMs - lastHeartbeatMs >= heartbeatIntervalSec * 1_000)) {
+      if (heartbeat !== null && !heartbeatInFlight && (lastHeartbeatMs === undefined || nowMs - lastHeartbeatMs >= heartbeatIntervalSec * 1_000)) {
         // The interval counts from the attempt: a failing publish (empty fee account, HCS outage) retries once per interval, not every tick.
         heartbeatInFlight = true; lastHeartbeatMs = nowMs;
         void heartbeat.beat().catch((error: unknown) => log(`heartbeat failed: ${error instanceof Error ? error.message : "unknown"}`)).finally(() => { heartbeatInFlight = false; });

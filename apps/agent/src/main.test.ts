@@ -48,6 +48,15 @@ describe("agent startup", () => {
     const result = await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics: { ...topics, requests: "0.0.9" } }, { names, mirror, agentPublicKey: key("1"), log: () => {} });
     expect(result.reason).toBe("topics");
   });
+  it("refuses a heartbeats topic that differs from ENS hcs-heartbeats", async () => {
+    const result = await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics: { ...topics, heartbeats: "0.0.9" } }, { names, mirror, agentPublicKey: key("1"), log: () => {} });
+    expect(result.reason).toBe("topics");
+  });
+  it("refuses to start when ENS has no hcs-heartbeats record", async () => {
+    const noRecord: NameServicePort = { readCommittee: async () => { const committee = await names.readCommittee("x"); const { heartbeats: _heartbeats, ...rest } = committee.topics; return { ...committee, topics: rest }; } };
+    const result = await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: noRecord, mirror, agentPublicKey: key("1"), log: () => {} });
+    expect(result.reason).toBe("topics");
+  });
   it("refuses an empty own ENS agent context", async () => {
     const empty: NameServicePort = { readCommittee: async () => ({ ...(await names.readCommittee("x")), members: (await names.readCommittee("x")).members.map((member) => member.label === "1" ? { ...member, agentContext: "" } : member) }) };
     expect((await startup({ ...agentConfig, policy: config, parentEnsName: "threekeys.eth", treasuryId: "0.0.999", topics }, { names: empty, mirror, agentPublicKey: key("1"), log: () => {} })).reason).toBe("context");
@@ -65,8 +74,12 @@ describe("agent startup", () => {
     ["string ENS write cap", (value: any) => { value.ens.maxWritesPerDay = "150k"; }, "maxWritesPerDay"],
     ["non-integer ENS write cap", (value: any) => { value.ens.maxWritesPerDay = 1.5; }, "maxWritesPerDay"],
     ["negative ENS write cap", (value: any) => { value.ens.maxWritesPerDay = -1; }, "maxWritesPerDay"],
+    ["missing heartbeats topic", (value: any) => { delete value.topics.heartbeats; }, "invalid topics.heartbeats"],
+    ["malformed heartbeats topic", (value: any) => { value.topics.heartbeats = "topic-1"; }, "invalid topics.heartbeats"],
+    ["heartbeat interval above 3600 s", (value: any) => { value.heartbeatIntervalSec = 3601; }, "invalid heartbeatIntervalSec"],
+    ["heartbeat interval below 60 s", (value: any) => { value.heartbeatIntervalSec = 30; }, "invalid heartbeatIntervalSec"],
   ])("parseConfig refuses %s", (_name, mutate, message) => {
-    const value = { agent: "claude", dataDir: "/tmp", keyPath: "/tmp/key", sepoliaKeyPath: "/tmp/sepolia", feeAccountId: "0.0.1", treasuryId: "0.0.999", proposerAccountId: "0.0.2", proposerPublicKey: key("a"), parentEnsName: "threekeys.eth", topics, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", llm: { baseUrl: "http://unused", authEnv: "TEST_LLM_KEY", authScheme: "Bearer", model: "x", maxTokens: 8000, maxTokensParam: "max_tokens", timeoutMs: 1, llmDailyCapTotal: 1, llmDailyCapPerVisitor: 1 }, ens: {}, policy: { ...config } };
+    const value = { agent: "claude", dataDir: "/tmp", keyPath: "/tmp/key", sepoliaKeyPath: "/tmp/sepolia", feeAccountId: "0.0.1", treasuryId: "0.0.999", proposerAccountId: "0.0.2", proposerPublicKey: key("a"), parentEnsName: "threekeys.eth", topics: { ...topics }, mirrorUrl: "http://unused", ensRpcUrl: "http://unused", ethereumPrimaryRpc: "http://unused", ethereumBackupRpc: "http://unused", llm: { baseUrl: "http://unused", authEnv: "TEST_LLM_KEY", authScheme: "Bearer", model: "x", maxTokens: 8000, maxTokensParam: "max_tokens", timeoutMs: 1, llmDailyCapTotal: 1, llmDailyCapPerVisitor: 1 }, ens: {}, policy: { ...config } };
     mutate(value);
     expect(() => parseConfig(JSON.stringify(value, (_key, item) => typeof item === "bigint" ? item.toString() : item))).toThrow(message);
   });
@@ -153,12 +166,12 @@ describe("agent startup", () => {
   });
   it("runs polling iterations single-flight", async () => {
     let runs = 0; let active = 0; let maxActive = 0;
-    await pollLoop(async () => { runs += 1; active += 1; maxActive = Math.max(maxActive, active); await new Promise((resolve) => setTimeout(resolve, 5)); active -= 1; }, async () => {}, () => runs < 2);
+    await pollLoop(async () => { runs += 1; active += 1; maxActive = Math.max(maxActive, active); await new Promise((resolve) => setTimeout(resolve, 5)); active -= 1; }, async () => {}, () => runs < 2, () => {}, null);
     expect(runs).toBe(2); expect(maxActive).toBe(1);
   });
   it("logs a failed poll tick and keeps polling instead of ending the worker", async () => {
     let runs = 0; const lines: string[] = [];
-    await pollLoop(async () => { runs += 1; if (runs === 1) throw new Error("mirror HTTP 429"); }, async () => {}, () => runs < 2, (line) => lines.push(line));
+    await pollLoop(async () => { runs += 1; if (runs === 1) throw new Error("mirror HTTP 429"); }, async () => {}, () => runs < 2, (line) => lines.push(line), null);
     expect(runs).toBe(2); expect(lines).toEqual(["proposal poll failed: mirror HTTP 429"]);
   });
   it("beats only after a successful tick, at the configured interval", async () => {

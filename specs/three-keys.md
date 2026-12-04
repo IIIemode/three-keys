@@ -70,7 +70,7 @@ One invariant = one test. E2E tests: (a) valid pitch -> executed; (b) injection 
 
 ## 7. ENS layout (Sepolia, ENSv2)
 
-- Parent `threekeys.eth` (availability checked at 20:00; fallback chosen then). Records: `committee` = `claude,gpt,gemini`, `hedera-treasury`, `hcs-requests`, `hcs-proposals`, `hcs-verdicts`, `agent-endpoint[web]` = demo URL.
+- Parent `threekeys.eth` (availability checked at 20:00; fallback chosen then). Records: `committee` = `claude,gpt,gemini`, `hedera-treasury`, `hcs-requests`, `hcs-proposals`, `hcs-verdicts`, `hcs-heartbeats` (agents refuse to start if it differs from their config), `agent-endpoint[web]` = demo URL.
 - `<agent>.threekeys.eth` on a **separate Permissioned Resolver per agent** (`deployProxy` with a different salt): role scoped by record key, not by name [verified 26.11]. Records: `hedera-account`, `hedera-pubkey`, `vendor`, `model`, `agent-context` (owner-only), `last-verdict` (agent-writable).
 - **Runtime authority:** backend and workers resolve `committee` -> each member's `hedera-pubkey`, fetch the treasury key from the mirror node and assert set equality and threshold 2; mismatch -> refuse to start. Frontend resolves the same through the Universal Resolver; zero hardcoded member data.
 - Setup script deploys resolvers, grants roles and runs negative checks automatically: agent writing another key, another agent's name, owner-only records -> revert.
@@ -93,7 +93,7 @@ scripts/setup            treasury, keys, topics, associations, ENS names and rol
 - No custom Solidity. Agent Kit 4.2 not used (no scheduled ContractExecute or threshold tools [verified]); SDK directly.
 - Public starter (`create-next-app` or Scaffold HBAR) disclosed in `BUILD-PROVENANCE.md`.
 - **UI - four states:** (1) committee cards from ENS with peg/stress panel; (2) pitch form; (3) live deliberation: verdict cards + signature meter 0/2 -> 2/2 + countdown; (4) outcome: executed (CONTRACTCALL link + balance delta) or rejected (deleted/expired). Counters from mirror node. Sans-serif only, headings weight ≤ 650, hierarchy by size and color.
-- **Health:** `GET /api/health` asserts the live invariants, not just uptime: ENS committee == treasury key on Hedera (set and threshold), mirror node reachable, each worker's last heartbeat on HCS younger than 5 min. Judges test asynchronously; the deploy smoke checks it with retries, not a single sleep.
+- **Health:** `GET /api/health` asserts the live invariants, not just uptime: ENS committee == treasury key on Hedera (set and threshold), mirror node reachable, each worker's last signed heartbeat on the `heartbeats` topic younger than 540 s (published every 240 s). Judges test asynchronously; the deploy smoke checks it with retries, not a single sleep.
 - **Heartbeat:** agents publish a signed pulse every 240 s to a separate `heartbeats` HCS topic (submit key = threshold 1 of the three agent keys). Health treats a pulse older than 540 s as unhealthy; the three fee accounts spend about 13 HBAR/day on pulses.
 - **Hosting:** workers and proposer on one Linux server (systemd, separate users). Web on the same server behind HTTPS, else Vercel. Live URL is mandatory for ENS.
 

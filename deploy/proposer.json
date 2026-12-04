@@ -6,7 +6,8 @@
   "topics": {
     "requests": "0.0.11719239",
     "proposals": "0.0.11719240",
-    "verdicts": "0.0.11719241"
+    "verdicts": "0.0.11719241",
+    "heartbeats": "0.0.11724506"
   },
   "mirrorUrl": "https://testnet.mirrornode.hedera.com",
   "ensRpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
@@ -39,6 +40,10 @@
   "maxSchedulesPerDay": 30,
   "maxProposalsPerPayerPerDay": 3,
   "extraAllowedPayers": [],
+  "visitorSponsorAccountIds": [
+    "0.0.11724508"
+  ],
+  "maxSchedulesPerHour": 8,
   "llmDailyCapPerVisitor": 5,
   "llmDailyCapTotal": 300,
   "proposerSlippageBps": 100,
