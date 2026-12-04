@@ -27,7 +27,8 @@ export class Relay {
     let raw: unknown;
     try { raw = JSON.parse(new TextDecoder().decode(decoded.message)); } catch { throw new ServiceError("pitch is not JSON", 400); }
     const pitch = parsePitch(raw);
-    if ("error" in pitch) throw new ServiceError("pitch is invalid", 400);
+    // The parser's reasons are fixed texts; the visitor's input is never echoed back.
+    if ("error" in pitch) throw new ServiceError(`pitch is invalid: ${pitch.error}`, 400);
     // 5. The amount is within the room's range.
     if (pitch.action.amountTinybar < this.deps.pitchMinTinybar || pitch.action.amountTinybar > this.deps.pitchMaxTinybar) throw new ServiceError("pitch amount is out of range", 400);
     // 6. The payer is an account our sponsor created: strangers cannot spend the relay.
