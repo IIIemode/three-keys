@@ -173,16 +173,16 @@ export function skipDetail(pitch: RoomPitch, context: { room: RoomSnapshot | nul
   switch (pitch.skipReason) {
     case "payer budget": {
       const max = room?.limits.maxProposalsPerPayerPerDay;
-      if (room === null || max === undefined) return "Skipped: this account used up its pitches for the last 24 hours.";
+      if (room === null || max === undefined) return "Skipped. Likely reason: this account used up its pitches for the last 24 hours.";
       const next = payerAllowance(room.pitches, pitch.payer, nowMs, max).nextAtMs;
-      return `Skipped: this account already has ${max} pitches in the last 24 hours.${next === null ? "" : ` The next one opens at ${clock(next)}.`}`;
+      return `Skipped. Likely reason: this account already has ${max} pitches in the last 24 hours.${next === null ? "" : ` The next one opens at ${clock(next)}.`}`;
     }
     case "schedule budget": {
       const next = room?.limits.nextSlotAtMs ?? null;
-      return `Skipped: the room's schedule limit was used up.${next === null || next <= nowMs ? "" : ` Try again after ${clock(next)} (see Room limits).`}`;
+      return `Skipped. Likely reason: the room's schedule limit was used up.${next === null || next <= nowMs ? "" : ` Try again after ${clock(next)} (see Room limits).`}`;
     }
     case "below minimum": case "per-pitch cap":
-      return `Skipped: the amount is outside ${range === null ? "the allowed range" : `${formatHbar(range.minTinybar)}-${formatHbar(range.maxTinybar)} HBAR`}.`;
+      return `Skipped. Likely reason: the amount is outside ${range === null ? "the allowed range" : `${formatHbar(range.minTinybar)}-${formatHbar(range.maxTinybar)} HBAR`}.`;
     case "other": return "Skipped by the proposer's checks (policy, quote or treasury balance). Nothing was spent from the treasury.";
     default: return outcomeDetail.notProposed;
   }

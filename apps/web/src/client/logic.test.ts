@@ -157,20 +157,20 @@ describe("skipDetail", () => {
   const skipped = (skipReason?: RoomPitch["skipReason"]) => pitch({ proposed: false, state: "notProposed", ...(skipReason === undefined ? {} : { skipReason }) });
   const context = (over: Partial<Parameters<typeof skipDetail>[1]> = {}) => ({ room: room({ pitches: payerPitches }), range, nowMs: NOW, ...over });
   it("explains the payer budget with the limit and when the next pitch opens", () => {
-    expect(skipDetail(skipped("payer budget"), context())).toMatch(/^Skipped: this account already has 3 pitches in the last 24 hours\. The next one opens at .+\.$/);
+    expect(skipDetail(skipped("payer budget"), context())).toMatch(/^Skipped\. Likely reason: this account already has 3 pitches in the last 24 hours\. The next one opens at .+\.$/);
   });
   it("omits the time when the payer is no longer at the limit, instead of inventing one", () => {
-    expect(skipDetail(skipped("payer budget"), context({ room: room({ pitches: payerPitches.slice(0, 2) }) }))).toBe("Skipped: this account already has 3 pitches in the last 24 hours.");
-    expect(skipDetail(skipped("payer budget"), context({ room: null }))).toBe("Skipped: this account used up its pitches for the last 24 hours.");
+    expect(skipDetail(skipped("payer budget"), context({ room: room({ pitches: payerPitches.slice(0, 2) }) }))).toBe("Skipped. Likely reason: this account already has 3 pitches in the last 24 hours.");
+    expect(skipDetail(skipped("payer budget"), context({ room: null }))).toBe("Skipped. Likely reason: this account used up its pitches for the last 24 hours.");
   });
   it("explains the schedule budget with the next slot, and omits it when there is none or it has passed", () => {
-    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW + HOUR } }) }))).toMatch(/^Skipped: the room's schedule limit was used up\. Try again after .+ \(see Room limits\)\.$/);
-    expect(skipDetail(skipped("schedule budget"), context())).toBe("Skipped: the room's schedule limit was used up.");
-    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }) }))).toBe("Skipped: the room's schedule limit was used up.");
+    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW + HOUR } }) }))).toMatch(/^Skipped\. Likely reason: the room's schedule limit was used up\. Try again after .+ \(see Room limits\)\.$/);
+    expect(skipDetail(skipped("schedule budget"), context())).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
+    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }) }))).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
   });
   it("names the allowed range for an amount below the minimum or above the cap", () => {
-    for (const reason of ["below minimum", "per-pitch cap"] as const) expect(skipDetail(skipped(reason), context())).toBe("Skipped: the amount is outside 1-2 HBAR.");
-    expect(skipDetail(skipped("below minimum"), context({ range: null }))).toBe("Skipped: the amount is outside the allowed range.");
+    for (const reason of ["below minimum", "per-pitch cap"] as const) expect(skipDetail(skipped(reason), context())).toBe("Skipped. Likely reason: the amount is outside 1-2 HBAR.");
+    expect(skipDetail(skipped("below minimum"), context({ range: null }))).toBe("Skipped. Likely reason: the amount is outside the allowed range.");
   });
   it("says nothing was spent for any other skip, and keeps the old line when the server gave no reason", () => {
     expect(skipDetail(skipped("other"), context())).toBe("Skipped by the proposer's checks (policy, quote or treasury balance). Nothing was spent from the treasury.");

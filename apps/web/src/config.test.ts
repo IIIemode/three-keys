@@ -24,22 +24,18 @@ describe("web config", () => {
     expect(() => parse({ ...base, trustedProxies: ["not an ip"] })).toThrow("invalid trustedProxies");
     expect(() => parse({ ...base, dataDir: undefined })).toThrow("invalid dataDir");
   });
-  it("requires the per-payer daily pitch limit to be a positive integer", async () => {
-    const base = await committed();
-    for (const bad of [undefined, 0, -1, 2.5, "3"]) expect(() => parse({ ...base, maxProposalsPerPayerPerDay: bad }), String(bad)).toThrow("invalid maxProposalsPerPayerPerDay");
-    expect(parse({ ...base, maxProposalsPerPayerPerDay: 3 }).maxProposalsPerPayerPerDay).toBe(3);
-  });
-  // maxSchedulesPerDay and maxSchedulesPerHour are not in web.json at all: loadProposerFacts reads them from proposer.json, one source.
+  // maxSchedulesPerDay, maxSchedulesPerHour and maxProposalsPerPayerPerDay are not in web.json at all: loadProposerFacts reads them from the deployed proposer.json, one source.
   it("carries the same limits as the proposer's committed config, so the page never promises what the proposer does not enforce", async () => {
     const web = await committed(); const proposer = JSON.parse(await readFile(`${root}deploy/proposer.json`, "utf8")) as Record<string, any>;
-    expect({ maxProposalsPerPayerPerDay: web.maxProposalsPerPayerPerDay, pitchMinTinybar: web.pitchMinTinybar, pitchMaxTinybar: web.pitchMaxTinybar }).toEqual({ maxProposalsPerPayerPerDay: proposer.maxProposalsPerPayerPerDay, pitchMinTinybar: proposer.minPitchTinybar, pitchMaxTinybar: proposer.policy.perPitchCapTinybar });
+    expect(web.maxProposalsPerPayerPerDay).toBeUndefined();
+    expect({ pitchMinTinybar: web.pitchMinTinybar, pitchMaxTinybar: web.pitchMaxTinybar }).toEqual({ pitchMinTinybar: proposer.minPitchTinybar, pitchMaxTinybar: proposer.policy.perPitchCapTinybar });
   });
 });
 
 describe("proposer facts", () => {
   it("reads the room limits, peg limit and token ids from the proposer's committed config", async () => {
     const facts = await loadProposerFacts("deploy/proposer.json", root);
-    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n });
+    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3 });
     expect(facts.maxPegDeviationBps).toBe(50); expect(facts.tokens).toEqual([{ symbol: "USDC", tokenId: "0.0.5449" }, { symbol: "SAUCE", tokenId: "0.0.1183558" }]);
   });
   it("fails on a proposer config without limits", async () => {

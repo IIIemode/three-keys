@@ -231,10 +231,10 @@ describe("a skipped request", () => {
   const taken = [1, 2, 3].map((n) => pitch({ pitchId: `pitch-taken00${n}`, createdAtSec: NOW / 1000 - n * 3600 }));
   it("keeps the headline and shows the reason in plain words under it", () => {
     renderPitch(shell.discussion, skipped("payer budget"), context({ nowMs: NOW, room: { asOf: 1, open: null, pitches: taken, requests: 0, uniquePayers: 0, schedules: 3, executed: 0, rejected: 0, limits } }));
-    expect(shell.discussion.querySelector(".headline h3")!.textContent).toBe("The proposer did not open a schedule"); expect(shell.discussion.querySelector(".headline p")!.textContent).toMatch(/^Skipped: this account already has 3 pitches in the last 24 hours\. The next one opens at /);
+    expect(shell.discussion.querySelector(".headline h3")!.textContent).toBe("The proposer did not open a schedule"); expect(shell.discussion.querySelector(".headline p")!.textContent).toMatch(/^Skipped\. Likely reason: this account already has 3 pitches in the last 24 hours\. The next one opens at /);
   });
   it("says the amount is outside the range, and that an unexplained skip spent nothing", () => {
-    renderPitch(shell.discussion, skipped("below minimum"), context()); expect(shell.discussion.querySelector(".headline p")!.textContent).toBe("Skipped: the amount is outside 1-2 HBAR.");
+    renderPitch(shell.discussion, skipped("below minimum"), context()); expect(shell.discussion.querySelector(".headline p")!.textContent).toBe("Skipped. Likely reason: the amount is outside 1-2 HBAR.");
     renderPitch(shell.discussion, skipped("other"), context()); expect(shell.discussion.querySelector(".headline p")!.textContent).toContain("Nothing was spent from the treasury.");
   });
   it("tells a waiting visitor that the proposer takes one schedule at a time and may need minutes", () => {

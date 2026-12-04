@@ -6,7 +6,7 @@ export type WebConfig = {
   parentEnsName: string; mirrorUrl: string; ensRpcUrl: string; ensBackupRpcUrl: string; ethereumPrimaryRpc: string; ethereumBackupRpc: string;
   sponsorAccountId: string; sponsorKeyPath: string; operatorAccountId: string; dataDir: string; bindHost: string; bindPort: number; publicUrl: string; trustedProxies: string[];
   visitorInitialHbar: string; accountsPerDay: number; accountsPerHour: number; accountsPerIpPerDay: number; powBits: number;
-  pitchMinTinybar: string; pitchMaxTinybar: string; maxProposalsPerPayerPerDay: number; maxRequestAgeSec: number; relayPerIpPerHour: number; heartbeatMaxAgeSec: number;
+  pitchMinTinybar: string; pitchMaxTinybar: string; maxRequestAgeSec: number; relayPerIpPerHour: number; heartbeatMaxAgeSec: number;
   sponsorMinHbar: number; operatorMinHbar: number; feeAccountMinHbar: number; proposerConfigPath: string;
 };
 
@@ -20,7 +20,6 @@ export function parseConfig(raw: string): WebConfig {
   for (const key of strings) if (typeof value[key] !== "string" || value[key] === "") throw new Error(`invalid ${key}`);
   for (const key of counts) if (!Number.isSafeInteger(value[key]) || (value[key] as number) < 0) throw new Error(`invalid ${key}`);
   for (const key of urls) if (!/^https:\/\/[^\s]+$/.test(value[key] as string)) throw new Error(`invalid ${key}`);
-  if (!Number.isSafeInteger(value.maxProposalsPerPayerPerDay) || (value.maxProposalsPerPayerPerDay as number) < 1) throw new Error("invalid maxProposalsPerPayerPerDay");
   if (!Number.isSafeInteger(value.bindPort) || (value.bindPort as number) < 1 || (value.bindPort as number) > 65535) throw new Error("invalid bindPort");
   if (!Number.isSafeInteger(value.powBits) || (value.powBits as number) < 0 || (value.powBits as number) > 32) throw new Error("invalid powBits");
   for (const key of ["sponsorAccountId", "operatorAccountId"] as const) if (!/^0\.0\.[1-9]\d*$/.test(value[key] as string)) throw new Error(`invalid ${key}`);
@@ -31,7 +30,7 @@ export function parseConfig(raw: string): WebConfig {
   return value as unknown as WebConfig;
 }
 
-export type ProposerFacts = { limits: Omit<RoomLimitConfig, "maxProposalsPerPayerPerDay" | "maxPitchTinybar">; maxPegDeviationBps: number; tokens: Array<{ symbol: "USDC" | "SAUCE"; tokenId: string }> };
+export type ProposerFacts = { limits: Omit<RoomLimitConfig, "maxPitchTinybar">; maxPegDeviationBps: number; tokens: Array<{ symbol: "USDC" | "SAUCE"; tokenId: string }> };
 
 function tokenId(evm: unknown): string {
   if (typeof evm !== "string" || !/^0x0{24}[0-9a-f]{16}$/i.test(evm)) throw new Error("proposer token address is not a long-zero address");
@@ -46,7 +45,7 @@ export async function loadProposerFacts(path: string, root: string): Promise<Pro
   const peg = file.policy?.maxPegDeviationBps;
   if (!Number.isSafeInteger(peg) || peg < 1) throw new Error("proposer config maxPegDeviationBps is invalid");
   return {
-    limits: { maxSchedulesPerHour: positive("maxSchedulesPerHour"), maxSchedulesPerDay: positive("maxSchedulesPerDay"), dailyCapTinybar: amount("dailyCapTinybar"), minPitchTinybar: amount("minPitchTinybar") },
+    limits: { maxSchedulesPerHour: positive("maxSchedulesPerHour"), maxSchedulesPerDay: positive("maxSchedulesPerDay"), dailyCapTinybar: amount("dailyCapTinybar"), minPitchTinybar: amount("minPitchTinybar"), maxProposalsPerPayerPerDay: positive("maxProposalsPerPayerPerDay") },
     maxPegDeviationBps: peg,
     tokens: [{ symbol: "USDC", tokenId: tokenId(file.policy?.tokenEvmAddress?.USDC) }, { symbol: "SAUCE", tokenId: tokenId(file.policy?.tokenEvmAddress?.SAUCE) }],
   };
