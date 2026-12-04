@@ -5,7 +5,7 @@ describe("EnsNameService", () => {
   it("uses parent committee labels and resolves all member data through ENS", async () => {
     const records: Record<string, string> = {
       "threekeys.eth:committee": "claude,gpt", "threekeys.eth:hedera-treasury": "0.0.7",
-      "threekeys.eth:hcs-requests": "0.0.8", "threekeys.eth:hcs-proposals": "0.0.9", "threekeys.eth:hcs-verdicts": "0.0.10",
+      "threekeys.eth:hcs-requests": "0.0.8", "threekeys.eth:hcs-proposals": "0.0.9", "threekeys.eth:hcs-verdicts": "0.0.10", "threekeys.eth:hcs-heartbeats": "0.0.11",
       "claude.threekeys.eth:hedera-pubkey": "02" + "a".repeat(64), "claude.threekeys.eth:hedera-account": "0.0.1", "claude.threekeys.eth:vendor": "anthropic", "claude.threekeys.eth:model": "claude", "claude.threekeys.eth:agent-context": "risk",
       "gpt.threekeys.eth:hedera-pubkey": "03" + "b".repeat(64), "gpt.threekeys.eth:hedera-account": "0.0.2", "gpt.threekeys.eth:vendor": "openai", "gpt.threekeys.eth:model": "gpt", "gpt.threekeys.eth:agent-context": "growth",
     };
@@ -14,8 +14,15 @@ describe("EnsNameService", () => {
       members: [
         { name: "claude.threekeys.eth", label: "claude", hederaPubkey: records["claude.threekeys.eth:hedera-pubkey"], hederaAccount: "0.0.1", vendor: "anthropic", model: "claude", agentContext: "risk" },
         { name: "gpt.threekeys.eth", label: "gpt", hederaPubkey: records["gpt.threekeys.eth:hedera-pubkey"], hederaAccount: "0.0.2", vendor: "openai", model: "gpt", agentContext: "growth" },
-      ], treasuryAccountId: "0.0.7", topics: { requests: "0.0.8", proposals: "0.0.9", verdicts: "0.0.10" },
+      ], treasuryAccountId: "0.0.7", topics: { requests: "0.0.8", proposals: "0.0.9", verdicts: "0.0.10", heartbeats: "0.0.11" },
     });
+  });
+
+  it("leaves an absent heartbeat record unset", async () => {
+    const records: Record<string, string> = { "threekeys.eth:committee": "claude", "threekeys.eth:hedera-treasury": "0.0.7", "threekeys.eth:hcs-requests": "0.0.8", "threekeys.eth:hcs-proposals": "0.0.9", "threekeys.eth:hcs-verdicts": "0.0.10", "claude.threekeys.eth:hedera-pubkey": "02" + "a".repeat(64), "claude.threekeys.eth:hedera-account": "0.0.1", "claude.threekeys.eth:vendor": "x", "claude.threekeys.eth:model": "x", "claude.threekeys.eth:agent-context": "x" };
+    const client = { getEnsText: async ({ name, key }: { name: string; key: string }) => records[`${name}:${key}`] ?? null };
+    const committee = await new EnsNameService("https://sepolia.example", client as never).readCommittee("threekeys.eth");
+    expect(committee.topics.heartbeats).toBeUndefined();
   });
 
   it("throws with the missing ENS record name", async () => {

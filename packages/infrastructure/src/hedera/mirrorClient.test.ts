@@ -42,6 +42,19 @@ describe("MirrorClient", () => {
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).topicHeadSequence("0.0.1")).resolves.toBe(41);
     expect(seen).toContain("order=desc&limit=1");
   });
+  it("reads one bounded ascending topic page and recent messages without pagination", async () => {
+    const seen: string[] = []; const message = (sequence: number) => ({ sequence_number: sequence, consensus_timestamp: `${sequence}.0`, payer_account_id: "0.0.7", message: "e30=" });
+    const request = async (input: string | URL | Request) => { seen.push(String(input)); return response({ messages: String(input).includes("order=desc") ? [message(9), message(8)] : [message(7), message(8)] }); };
+    const client = new MirrorClient("https://mirror.example", request as typeof fetch);
+    await expect(client.topicMessagesPage("0.0.1", 6, 2)).resolves.toMatchObject([{ sequenceNumber: 7 }, { sequenceNumber: 8 }]);
+    await expect(client.latestTopicMessages("0.0.1", 2)).resolves.toMatchObject([{ sequenceNumber: 9 }, { sequenceNumber: 8 }]);
+    expect(seen[0]).toContain("sequencenumber=gte:7&limit=2&order=asc"); expect(seen[1]).toContain("order=desc&limit=2");
+  });
+  it.each([0, 101, 1.5])("rejects an invalid bounded topic limit", async (limit) => {
+    const client = new MirrorClient("https://mirror.example", (async () => response({ messages: [] })) as typeof fetch);
+    await expect(client.topicMessagesPage("0.0.1", 0, limit)).rejects.toThrow("page limit");
+    await expect(client.latestTopicMessages("0.0.1", limit)).rejects.toThrow("page limit");
+  });
 
   it("returns null only for a missing topic message and throws for other errors", async () => {
     const client = new MirrorClient("https://mirror.example", (async (input: string | URL | Request) => response({}, String(input).endsWith("/1") ? 404 : 503)) as typeof fetch);
@@ -70,6 +83,10 @@ describe("MirrorClient", () => {
     let seen = ""; const request = async (input: string | URL | Request) => { seen = String(input); return response({ balances: [{ account: "0.0.7", balance: 123456 }] }); };
     await expect(new MirrorClient("https://mirror.example", request as typeof fetch).treasuryBalanceTinybar("0.0.7")).resolves.toBe(123456n);
     expect(seen).toContain("/api/v1/balances?account.id=0.0.7");
+  });
+  it("reads any account HBAR balance through the shared balance method", async () => {
+    const client = new MirrorClient("https://mirror.example", (async () => response({ balances: [{ account: "0.0.9", balance: 42 }] })) as typeof fetch);
+    await expect(client.accountBalanceTinybar("0.0.9")).resolves.toBe(42n);
   });
   it("queries the proposer and keeps only treasury-paid open schedules", async () => {
     const seen: string[] = [];

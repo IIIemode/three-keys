@@ -17,7 +17,7 @@ export class EnsNameService implements NameServicePort {
     return value;
   }
 
-  async readCommittee(parentName: string): Promise<{ members: CommitteeMember[]; treasuryAccountId: string; topics: { requests: string; proposals: string; verdicts: string } }> {
+  async readCommittee(parentName: string): Promise<{ members: CommitteeMember[]; treasuryAccountId: string; topics: { requests: string; proposals: string; verdicts: string; heartbeats?: string } }> {
     const labels = (await this.text(parentName, "committee")).split(",").map((label) => label.trim()).filter(Boolean);
     const members = await Promise.all(labels.map(async (label) => {
       const name = `${label}.${parentName}`;
@@ -30,6 +30,7 @@ export class EnsNameService implements NameServicePort {
         agentContext: await this.text(name, "agent-context"),
       };
     }));
+    const heartbeats = await this.client.getEnsText({ name: parentName, key: "hcs-heartbeats" });
     return {
       members,
       treasuryAccountId: await this.text(parentName, "hedera-treasury"),
@@ -37,6 +38,7 @@ export class EnsNameService implements NameServicePort {
         requests: await this.text(parentName, "hcs-requests"),
         proposals: await this.text(parentName, "hcs-proposals"),
         verdicts: await this.text(parentName, "hcs-verdicts"),
+        ...(heartbeats === null || heartbeats === "" ? {} : { heartbeats }),
       },
     };
   }

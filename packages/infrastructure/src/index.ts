@@ -2,6 +2,7 @@ export * from "./hedera/mirrorClient.js";
 export * from "./hedera/scheduleDecoder.js";
 export * from "./hedera/signer.js";
 export * from "./hedera/verdictTopic.js";
+export * from "./hedera/heartbeatTopic.js";
 export * from "./hedera/verdictVerifier.js";
 export * from "./hedera/proposerLedger.js";
 export * from "./llm/openAiCompatible.js";

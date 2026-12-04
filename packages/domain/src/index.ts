@@ -1,5 +1,6 @@
 export * from "./action.js";
 export * from "./canonical.js";
+export * from "./heartbeat.js";
 export * from "./peg.js";
 export * from "./policy.js";
 export * from "./proposalEnvelope.js";

@@ -9,11 +9,11 @@ import { FileCursor } from "@three-keys/infrastructure";
 
 const key = (n: string) => `02${n.repeat(64)}`;
 const address = (n: string) => `0x${n.repeat(40)}`;
-const topics = { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3" };
+const topics = { requests: "0.0.1", proposals: "0.0.2", verdicts: "0.0.3", heartbeats: "0.0.4" };
 const agentConfig = { agent: "1", proposerPublicKey: key("a") };
 const config: PolicyConfig = { treasuryAccountId: "0.0.999", treasuryEvmAddress: `0x${"0".repeat(37)}3e7`, routerEvmAddress: address("b"), swapSelector: "0x7ff36ab5", whbarEvmAddress: address("c"), tokenEvmAddress: { USDC: address("d"), SAUCE: address("e") }, perPitchCapTinybar: 1_000n, dailyCapTinybar: 10_000n, maxSlippageBps: 200, maxQuoteAgeMs: 60_000, maxDeadlineWindowSec: 900, maxGas: 2_000_000n, maxTxFeeTinybar: 200_000_000n, maxPegDeviationBps: 50, maxPegAgeMs: 120_000, maxScheduleLifetimeSec: 600 };
 const names: NameServicePort = { readCommittee: async () => ({ members: ["1", "2", "3"].map((n) => ({ name: n, label: n, hederaPubkey: key(n), hederaAccount: "0.0.1", vendor: "x", model: "x", agentContext: "x" })), treasuryAccountId: "0.0.999", topics }) };
-const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("4"), key("5"), key("6")] }), topicSubmitKey: async () => key("a"), topicMessagesAfter: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true, transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); }, latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); } };
+const mirror: MirrorPort = { getSchedule: async () => null, listOpenTreasurySchedules: async () => [], treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => 0n, accountBalanceTinybar: async () => 0n, accountIdByEvmAddress: async () => null, accountKey: async () => ({ kind: "threshold", threshold: 2, keys: [key("4"), key("5"), key("6")] }), topicSubmitKey: async () => key("a"), topicMessagesAfter: async () => [], topicMessagesPage: async () => [], latestTopicMessages: async () => [], topicHeadSequence: async () => 0, topicMessage: async () => null, payerWasCreatedBy: async () => true, transactionById: async () => { throw new Error("not used"); }, scheduledInnerResult: async () => { throw new Error("not used"); }, latestTransactionTimestamp: async () => { throw new Error("not used"); }, simulateContractCall: async () => { throw new Error("not used"); } };
 
 describe("agent startup", () => {
   it("accepts a 0600 regular key file owned by the current worker", async () => {
@@ -160,6 +160,22 @@ describe("agent startup", () => {
     let runs = 0; const lines: string[] = [];
     await pollLoop(async () => { runs += 1; if (runs === 1) throw new Error("mirror HTTP 429"); }, async () => {}, () => runs < 2, (line) => lines.push(line));
     expect(runs).toBe(2); expect(lines).toEqual(["proposal poll failed: mirror HTTP 429"]);
+  });
+  it("beats only after a successful tick, at the configured interval", async () => {
+    let runs = 0; let beats = 0; let now = 1;
+    await pollLoop(async () => { runs += 1; if (runs === 1) throw new Error("mirror"); }, async () => { await Promise.resolve(); now += 60_000; }, () => runs < 6, () => {}, { beat: async () => { beats += 1; } }, { nowMs: () => now }, 120);
+    expect(beats).toBe(3);
+  });
+  it("retries a failed heartbeat only after the interval, not on every tick", async () => {
+    let runs = 0; let beats = 0; let now = 0;
+    await pollLoop(async () => { runs += 1; }, async () => { await Promise.resolve(); await Promise.resolve(); now += 2_000; }, () => runs < 30, () => {}, { beat: async () => { beats += 1; throw new Error("INSUFFICIENT_PAYER_BALANCE"); } }, { nowMs: () => now }, 240);
+    expect(beats).toBe(1);
+  });
+  it("does not overlap heartbeats and logs a heartbeat failure without stopping polling", async () => {
+    let runs = 0; let beats = 0; let resolveFirst: (() => void) | undefined; const logs: string[] = [];
+    await pollLoop(async () => { runs += 1; }, async () => { if (runs === 2) resolveFirst?.(); await Promise.resolve(); await Promise.resolve(); }, () => runs < 4, (line) => logs.push(line), { beat: async () => { beats += 1; if (beats === 1) await new Promise<void>((resolve) => { resolveFirst = resolve; }); else throw new Error("topic unavailable"); } }, { nowMs: () => runs * 300_000 }, 60);
+    await Promise.resolve(); await Promise.resolve();
+    expect(beats).toBe(3); expect(logs).toEqual(["heartbeat failed: topic unavailable", "heartbeat failed: topic unavailable"]);
   });
 });
 

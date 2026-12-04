@@ -1,15 +1,16 @@
 import { lstat, readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
+import { buildDeliberateInput, checkCommitteeMatchesTreasury, Deliberate, type ClockPort, type CursorStorePort, type DecisionStorePort, type DexPort, type HeartbeatTopicPort, type LlmPort, type MarketDeskPort, type MirrorPort, type NameServicePort, type OutstandingPort, type ScheduleDecoderPort, type SignerPort, type VerdictTopicPort } from "@three-keys/application";
 import { validatePolicyConfig, type Pitch, type PolicyConfig } from "@three-keys/domain";
-import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
+import { acquireLock, createTestnetAgentClient, EnsLastVerdictWriter, EnsNameService, FileCursor, FileDecisionStore, FileOutstanding, HederaHeartbeatTopic, HederaScheduleSigner, HederaVerdictTopic, MirrorClient, OpenAiCompatibleLlm, releaseLock, SaucerSwapDex, takeOverStaleLock, toScheduledSwapBody, UniswapMarketDesk, type LockProcess } from "@three-keys/infrastructure";
 import { EnsVerdictTopic } from "./ensVerdictQueue.js";
 
 export type AgentConfig = {
   agent: string; dataDir: string; keyPath: string; sepoliaKeyPath: string; feeAccountId: string;
   treasuryId: string; proposerAccountId: string; proposerPublicKey: string; parentEnsName: string;
-  topics: { requests: string; proposals: string; verdicts: string };
+  topics: { requests: string; proposals: string; verdicts: string; heartbeats?: string };
+  heartbeatIntervalSec?: number;
   mirrorUrl: string; ensRpcUrl: string; ethereumPrimaryRpc: string; ethereumBackupRpc: string;
   llm: { baseUrl: string; authEnv: string; authScheme: "Bearer" | "Key"; model: string; maxTokens: number; maxTokensParam: "max_tokens" | "max_completion_tokens"; timeoutMs: number; llmDailyCapTotal: number; llmDailyCapPerVisitor: number };
   ens: { maxWritesPerDay?: number }; policy: PolicyConfig;
@@ -94,6 +95,9 @@ export async function startup(config: Pick<AgentConfig, "agent" | "policy" | "pa
 
 export function parseConfig(raw: string): AgentConfig {
   const config = JSON.parse(raw) as AgentConfig;
+  if (typeof config.topics?.heartbeats !== "string" || !/^0\.0\.[0-9]+$/.test(config.topics.heartbeats)) throw new Error("invalid topics.heartbeats");
+  if (config.heartbeatIntervalSec === undefined) config.heartbeatIntervalSec = 240;
+  if (!Number.isSafeInteger(config.heartbeatIntervalSec) || config.heartbeatIntervalSec < 60 || config.heartbeatIntervalSec > 3600) throw new Error("invalid heartbeatIntervalSec");
   const llm = config.llm as unknown as Record<string, unknown>;
   const llmKeys = ["baseUrl", "authEnv", "authScheme", "model", "maxTokens", "maxTokensParam", "timeoutMs", "llmDailyCapTotal", "llmDailyCapPerVisitor"];
   const badLlm = Object.keys(llm).find((field) => !llmKeys.includes(field));
@@ -123,9 +127,19 @@ export async function keyFileIsSafe(path: string): Promise<boolean> {
 export { acquireLock, releaseLock, takeOverStaleLock, type LockProcess } from "@three-keys/infrastructure";
 
 /** One failed tick (mirror 429/5xx, RPC timeout) is logged and retried on the next tick; it never ends the worker. */
-export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true, log: (message: string) => void = () => {}): Promise<void> {
+export async function pollLoop(runOnce: () => Promise<void>, sleep: (ms: number) => Promise<void>, shouldContinue: () => boolean = () => true, log: (message: string) => void = () => {}, heartbeat?: HeartbeatTopicPort, clock: ClockPort = { nowMs: Date.now }, heartbeatIntervalSec = 240): Promise<void> {
+  let lastHeartbeatMs: number | undefined;
+  let heartbeatInFlight = false;
   while (shouldContinue()) {
-    try { await runOnce(); } catch (error) { log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`); }
+    try {
+      await runOnce();
+      const nowMs = clock.nowMs();
+      if (heartbeat !== undefined && !heartbeatInFlight && (lastHeartbeatMs === undefined || nowMs - lastHeartbeatMs >= heartbeatIntervalSec * 1_000)) {
+        // The interval counts from the attempt: a failing publish (empty fee account, HCS outage) retries once per interval, not every tick.
+        heartbeatInFlight = true; lastHeartbeatMs = nowMs;
+        void heartbeat.beat().catch((error: unknown) => log(`heartbeat failed: ${error instanceof Error ? error.message : "unknown"}`)).finally(() => { heartbeatInFlight = false; });
+      }
+    } catch (error) { log(`proposal poll failed: ${error instanceof Error ? error.message : "unknown"}`); }
     if (shouldContinue()) await sleep(2_000);
   }
 }
@@ -185,6 +199,8 @@ export async function runAgent(configPath: string, log: (message: string) => voi
     };
     process.once("SIGINT", stop);
     process.once("SIGTERM", stop);
+    const clock = { nowMs: Date.now };
+    const heartbeat = new HederaHeartbeatTopic(client, config.topics.heartbeats!, key, config.agent, clock);
     const { deliberate, cursor } = composeAgent(config, gate, {
       mirror: () => mirror, decoder: () => ({ decode: toScheduledSwapBody }),
       dex: () => new SaucerSwapDex(config.mirrorUrl, { routerEvmAddress: config.policy.routerEvmAddress as `0x${string}`, whbarTokenEvmAddress: config.policy.whbarEvmAddress as `0x${string}`, tokenEvmAddress: config.policy.tokenEvmAddress as Record<"USDC" | "SAUCE", `0x${string}`> }),
@@ -192,13 +208,13 @@ export async function runAgent(configPath: string, log: (message: string) => voi
       decisions: () => new FileDecisionStore(`${config.dataDir}/decisions.json`), outstanding: () => new FileOutstanding(`${config.dataDir}/outstanding.json`),
       llm: () => new OpenAiCompatibleLlm({ ...config.llm, counterPath: `${config.dataDir}/llm-counter.json` }, authValue, fetch, () => new Date(), log),
       verdicts: () => new EnsVerdictTopic(new HederaVerdictTopic(client, config.topics.verdicts, key), ensWriter, config.ens.maxWritesPerDay ?? 150, log), signer: () => new HederaScheduleSigner(client, config.feeAccountId, key),
-      cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => ({ nowMs: Date.now }),
+      cursor: () => new FileCursor(`${config.dataDir}/proposal-cursor.json`), clock: () => clock,
     }, log);
     await pollLoop(
       () => poll(config, mirror, deliberate, cursor, log),
       (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       () => true,
-      log,
+      log, heartbeat, clock, config.heartbeatIntervalSec,
     );
   } catch (error) {
     log(error instanceof Error ? error.message : "agent failed");

@@ -71,7 +71,7 @@ class World {
     return {
       getSchedule: async (scheduleId) => this.schedules.get(scheduleId)?.schedule ?? null,
       listOpenTreasurySchedules: async () => [...this.schedules.values()].filter((entry) => entry.schedule.executedTimestamp === null && !entry.schedule.deleted).map((entry) => entry.schedule.scheduleId),
-      treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => this.treasuryBalanceTinybar,
+      treasuryOutflowLast24hTinybar: async () => 0n, treasuryBalanceTinybar: async () => this.treasuryBalanceTinybar, accountBalanceTinybar: async () => this.treasuryBalanceTinybar,
       accountIdByEvmAddress: async () => null, accountKey: async () => null, topicSubmitKey: async () => null,
       topicMessagesAfter: async (topic, after) => {
         const messages = this.messageTopics.get(topic)!.filter((message) => message.sequenceNumber > after);
@@ -79,6 +79,8 @@ class World {
         const limited = messages.slice(0, this.verdictReadLimit); this.verdictReadLimit = null;
         return limited;
       },
+      topicMessagesPage: async (topic, after, limit) => (this.messageTopics.get(topic) ?? []).filter((message) => message.sequenceNumber > after).slice(0, limit),
+      latestTopicMessages: async (topic, limit) => (this.messageTopics.get(topic) ?? []).slice(-limit).reverse(),
       topicHeadSequence: async (topic) => this.messageTopics.get(topic)!.length,
       topicMessage: async (topic, sequence) => this.messageTopics.get(topic)!.find((message) => message.sequenceNumber === sequence) ?? null,
       payerWasCreatedBy: async () => true, transactionById: async () => null,

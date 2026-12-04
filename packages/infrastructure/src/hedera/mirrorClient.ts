@@ -180,16 +180,18 @@ export class MirrorClient implements MirrorPort {
     return total;
   }
 
-  async treasuryBalanceTinybar(treasuryId: string): Promise<bigint> {
-    const { body } = await this.json(`/api/v1/balances?account.id=${encodeURIComponent(treasuryId)}`);
-    const balance = array(body.balances, "balances").find((entry) => entry.account === treasuryId);
-    if (balance === undefined || (typeof balance.balance !== "number" && typeof balance.balance !== "string")) throw new Error("mirror treasury balance is missing");
+  async accountBalanceTinybar(accountId: string): Promise<bigint> {
+    const { body } = await this.json(`/api/v1/balances?account.id=${encodeURIComponent(accountId)}`);
+    const balance = array(body.balances, "balances").find((entry) => entry.account === accountId);
+    if (balance === undefined || (typeof balance.balance !== "number" && typeof balance.balance !== "string")) throw new Error("mirror account balance is missing");
     try {
       return BigInt(balance.balance);
     } catch {
-      throw new Error("mirror treasury balance is invalid");
+      throw new Error("mirror account balance is invalid");
     }
   }
+
+  async treasuryBalanceTinybar(treasuryId: string): Promise<bigint> { return this.accountBalanceTinybar(treasuryId); }
 
   async accountIdByEvmAddress(evm: string): Promise<string | null> {
     const response = await this.request(url(this.base, `/api/v1/accounts/${evm}`), { signal: AbortSignal.timeout(this.timeoutMs) });
@@ -232,6 +234,25 @@ export class MirrorClient implements MirrorPort {
       previous = parsed.sequenceNumber;
       return parsed;
     });
+  }
+
+  async topicMessagesPage(topicId: string, afterSeq: number, limit: number): Promise<TopicMessage[]> {
+    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) throw new Error("mirror topic cursor is invalid");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("mirror topic page limit is invalid");
+    const { body } = await this.json(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?sequencenumber=gte:${afterSeq + 1}&limit=${limit}&order=asc`);
+    let previous = afterSeq;
+    return array(body.messages, "messages").map((message) => {
+      const parsed = topicMessage(message);
+      if (parsed.sequenceNumber <= previous) throw new Error("mirror topic sequence numbers are invalid");
+      previous = parsed.sequenceNumber;
+      return parsed;
+    });
+  }
+
+  async latestTopicMessages(topicId: string, limit: number): Promise<TopicMessage[]> {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error("mirror topic page limit is invalid");
+    const { body } = await this.json(`/api/v1/topics/${encodeURIComponent(topicId)}/messages?order=desc&limit=${limit}`);
+    return array(body.messages, "messages").map(topicMessage);
   }
 
   async topicHeadSequence(topicId: string): Promise<number> {

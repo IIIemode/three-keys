@@ -30,10 +30,13 @@ export interface MirrorPort {
   listOpenTreasurySchedules(treasuryId: string, proposerAccountId: string, nowSec: bigint): Promise<string[]>;
   treasuryOutflowLast24hTinybar(treasuryId: string, nowSec: bigint): Promise<bigint>;
   treasuryBalanceTinybar(treasuryId: string): Promise<bigint>;
+  accountBalanceTinybar(accountId: string): Promise<bigint>;
   accountIdByEvmAddress(evm: string): Promise<string | null>;
   accountKey(accountId: string): Promise<TreasuryKey | null>;
   topicSubmitKey(topicId: string): Promise<string | null>;
   topicMessagesAfter(topicId: string, afterSeq: number): Promise<TopicMessage[]>;
+  topicMessagesPage(topicId: string, afterSeq: number, limit: number): Promise<TopicMessage[]>;
+  latestTopicMessages(topicId: string, limit: number): Promise<TopicMessage[]>;
   topicHeadSequence(topicId: string): Promise<number>;
   topicMessage(topicId: string, sequenceNumber: number): Promise<TopicMessage | null>;
   payerWasCreatedBy(payerAccountId: string, sponsorAccountId: string): Promise<boolean>;
@@ -71,7 +74,7 @@ export interface NameServicePort {
   readCommittee(parentName: string): Promise<{
     members: CommitteeMember[];
     treasuryAccountId: string;
-    topics: { requests: string; proposals: string; verdicts: string };
+    topics: { requests: string; proposals: string; verdicts: string; heartbeats?: string };
   }>;
 }
 
@@ -116,6 +119,10 @@ export interface LlmPort {
 
 export interface VerdictTopicPort {
   publish(payload: VerdictPayload): Promise<void>;
+}
+
+export interface HeartbeatTopicPort {
+  beat(): Promise<void>;
 }
 
 export interface VerdictHistoryPort {
