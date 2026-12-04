@@ -11,7 +11,7 @@
   "dataDir": "/var/lib/three-keys/web",
   "bindHost": "172.20.0.1",
   "bindPort": 8795,
-  "publicUrl": "https://threekeys.204-168-213-187.sslip.io",
+  "publicUrl": "https://threekeys.deven8n.com",
   "trustedProxies": [
     "172.20.0.0/16"
   ],

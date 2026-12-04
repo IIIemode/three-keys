@@ -2,7 +2,7 @@
 
 The web release is deliberately separate from the agent tree. Agents and the proposer run from `/opt/three-keys/app`; the web room runs from `/opt/three-keys/web` (`web.new` while a release is prepared, `web.prev` for rollback). It has its own `pnpm install --frozen-lockfile`; Node is shared at `/opt/three-keys/node`. The browser client is built on the Mac (`apps/web/public/dist` is not in git) and shipped ready; Vite never runs on the server.
 
-Runtime facts (`deploy/web.json`): the service runs as `tk-web`, binds `172.20.0.1:8795` (the Docker bridge address, never a public interface), keeps state in `/var/lib/three-keys/web` (`visitors.json`, `create-attempts.json`, `ip-counts.json`), and reads only one key, the sponsor key at `/etc/three-keys/keys/web/hedera.key`. No agent key, no `HEDERA_OPERATOR_KEY` and no environment file reaches this unit; the proposer's limits are read from `deploy/proposer.json` inside the web tree. Public URL: `https://threekeys.204-168-213-187.sslip.io`.
+Runtime facts (`deploy/web.json`): the service runs as `tk-web`, binds `172.20.0.1:8795` (the Docker bridge address, never a public interface), keeps state in `/var/lib/three-keys/web` (`visitors.json`, `create-attempts.json`, `ip-counts.json`), and reads only one key, the sponsor key at `/etc/three-keys/keys/web/hedera.key`. No agent key, no `HEDERA_OPERATOR_KEY` and no environment file reaches this unit; the proposer's limits are read from `deploy/proposer.json` inside the web tree. Public URL: `https://threekeys.deven8n.com` (A record to the server, no AAAA). The first name, `threekeys.204-168-213-187.sslip.io`, stays as a permanent redirect so old links keep working.
 
 ## First run
 
@@ -12,11 +12,15 @@ Runtime facts (`deploy/web.json`): the service runs as `tk-web`, binds `172.20.0
 4. ufw: allow the bridge only.
 5. `bash deploy/deve/deploy-web.sh deploy`.
 
-Caddy (the server's Caddy gets the certificate for the sslip.io name itself):
+Caddy (the server's Caddy gets the certificate itself; add the block only after the A record resolves, or ACME backs off):
 
 ```
-threekeys.204-168-213-187.sslip.io {
+threekeys.deven8n.com {
     reverse_proxy 172.20.0.1:8795
+}
+
+threekeys.204-168-213-187.sslip.io {
+    redir https://threekeys.deven8n.com{uri} permanent
 }
 ```
 

@@ -9,7 +9,7 @@ Built during ETHGlobal Agentic Markets (03-06.12.2026). Work in progress: the sp
 
 ## Live demo
 
-<https://threekeys.204-168-213-187.sslip.io> is a public testnet pitch room. No wallet is needed: the visitor's key is generated and kept in their browser. The visitor's private key never leaves the browser; the server only relays bytes the visitor already signed and cannot alter them.
+<https://threekeys.deven8n.com> is a public testnet pitch room. No wallet is needed: the visitor's key is generated and kept in their browser. The visitor's private key never leaves the browser; the server only relays bytes the visitor already signed and cannot alter them.
 
 1. **Account.** The browser solves an 18-bit proof of work, then a separate web sponsor creates a testnet account (0.2 HBAR) for the visitor's own public key. Limits: 30 accounts per day and 6 per hour in total (each creation attempt counts, and never fewer than the mirror node shows), and 3 per day for each client address (an IPv4 address, or an IPv6 /64). A client that reaches the server only through a private or proxy address has no per-address quota, only the totals.
 2. **Pitch.** A swap of 1-2 HBAR into USDC or SAUCE plus a thesis of up to 500 characters is signed in the browser and submitted to the `requests` HCS topic through `POST /api/relay`, which checks the bytes and forwards them unchanged (no operator key, one message, a sponsored payer, an in-range amount).
