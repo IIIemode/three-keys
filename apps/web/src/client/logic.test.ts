@@ -105,9 +105,11 @@ describe("committee role", () => {
     expect(committeeRole("You are the committee's contrarian quant. Consider the data.")).toBe("Contrarian quant");
     expect(committeeRole("You are the committee's contrarian quant: you stress-test the pitch's reasoning.")).toBe("Contrarian quant");
   });
-  it("is found, with its card line, in every runtime prompt the committee ships, so a persona edit cannot drop a card's role", () => {
-    for (const file of ["claude-risk-officer", "gpt-growth-investor", "gemini-contrarian-quant"]) {
+  it("is found, with its card line, in every runtime prompt the committee ships, so a persona edit cannot drop or swap a card's role", () => {
+    const roles = { "claude-risk-officer": "Risk officer", "gpt-growth-investor": "Growth investor", "gemini-contrarian-quant": "Contrarian quant" };
+    for (const [file, expected] of Object.entries(roles)) {
       const role = committeeRole(readFileSync(new URL(`../../../../prompts/${file}.md`, import.meta.url), "utf8"));
+      expect(role, file).toBe(expected);
       expect(roleBlurb(role), file).not.toBeNull();
     }
   });
