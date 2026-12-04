@@ -1,35 +1,45 @@
 /**
- * No hanging short words: an article, preposition, conjunction or subject/possessive pronoun stays on the line of the
- * word after it, a number stays with its unit, a word stays with the dash after it, and "2-of-3" never splits at its
- * hyphens. Glued runs are capped so a heading still fits a phone card; past the cap a weak word (conjunction, pronoun)
- * may end a line, an article or preposition never does. Pure and idempotent: a second pass returns the same string.
+ * No hanging short words: an article, preposition, conjunction or pronoun stays on the line of the word after it,
+ * a number stays with its unit, a word stays with the dash after it, and "2-of-3" never splits at its hyphens.
+ * A glued run longer than MAX_RUN is split so a heading still fits a phone card: first after a pronoun, then after a
+ * conjunction, an article or preposition only as a last resort, a number or a dash never. Pure and idempotent: the input
+ * is normalized first, so a second pass rebuilds the same runs.
  */
-const NBSP = " ";
+const NBSP = "\u00A0";
+const PRONOUN = new Set(["i", "we", "you", "he", "she", "it", "they", "me", "us", "him", "them", "my", "your", "our", "its", "his", "her", "their"]);
+const CONJ = new Set(["and", "or", "but", "nor", "so", "as", "if", "than", "is", "be"]);
 const STRONG = new Set(["a", "an", "the", "of", "to", "in", "on", "at", "by", "for", "from", "with", "into", "onto", "per", "via", "over", "under", "about", "after", "before", "no", "not"]);
-const WEAK = new Set(["and", "or", "but", "nor", "so", "as", "if", "than", "i", "we", "you", "he", "she", "it", "they", "my", "your", "our", "its", "his", "her", "their", "is", "be"]);
 const MAX_RUN = 18;
 
-const lastWord = (token: string): string => (token.split(NBSP).pop() ?? "").replace(/^[("'“‘]+/, "").toLowerCase();
-const isDash = (token: string): boolean => /^[-–—]( |$)/.test(token);
-const isNumber = (token: string): boolean => /^[($]?\d[\d.,]*%?$/.test(lastWordRaw(token));
-const lastWordRaw = (token: string): string => token.split(NBSP).pop() ?? "";
-const firstLength = (token: string): number => (token.split(NBSP)[0] ?? "").length;
+const bare = (word: string): string => word.replace(/^[("'“‘]+/, "").toLowerCase();
+const isNumber = (word: string): boolean => /^[($]?\d[\d.,]*%?$/.test(word);
+const isDash = (word: string): boolean => /^[-–—]$/.test(word);
+
+/** 0 = no glue; otherwise how bad a break here is when a run must be split: 1 pronoun, 2 conjunction, 3 article or preposition, 9 never. */
+function bond(left: string, right: string): number {
+  if (left === "" || right === "") return 0;
+  if (isDash(right) || (isNumber(left) && /^[A-Za-z%]/.test(right))) return 9;
+  const word = bare(left);
+  return STRONG.has(word) ? 3 : CONJ.has(word) ? 2 : PRONOUN.has(word) ? 1 : 0;
+}
 
 export function glue(text: string): string {
-  const fixed = text.replace(/(\d)-of-(\d)/g, "$1‑of‑$2");
-  if (!fixed.includes(" ")) return fixed;
-  const tokens = fixed.split(" ");
-  let out = tokens[0]!;
-  let run = tokens[0]!.length;
-  for (let index = 1; index < tokens.length; index += 1) {
-    const previous = tokens[index - 1]!; const next = tokens[index]!;
-    const word = lastWord(previous);
-    const wanted = previous !== "" && next !== "" && (STRONG.has(word) || WEAK.has(word) || isDash(next) || (isNumber(previous) && /^[A-Za-z%]/.test(next)));
-    const fits = run + 1 + firstLength(next) <= MAX_RUN;
-    if (wanted && (fits || STRONG.has(word) || isDash(next))) { out += NBSP + next; run += 1 + next.length; }
-    else { out += " " + next; run = next.length; }
-  }
-  return out;
+  const words = text.replace(/\u00A0/g, " ").replace(/(\d)-of-(\d)/g, "$1\u2011of\u2011$2").split(" ");
+  const joined = words.slice(1).map((word, index) => bond(words[index]!, word) > 0);
+  const length = (from: number, to: number): number => words.slice(from, to + 1).join(" ").length;
+  const split = (from: number, to: number): void => {
+    if (length(from, to) <= MAX_RUN) return;
+    let best = -1; let bestCost = Infinity;
+    for (let gap = from; gap < to; gap += 1) {
+      const cost = bond(words[gap]!, words[gap + 1]!) * 1_000 + Math.max(length(from, gap), length(gap + 1, to));
+      if (joined[gap] && cost < bestCost) { best = gap; bestCost = cost; }
+    }
+    if (best < 0 || bond(words[best]!, words[best + 1]!) === 9) return;
+    joined[best] = false; split(from, best); split(best + 1, to);
+  };
+  let start = 0;
+  for (let index = 0; index <= joined.length; index += 1) if (index === joined.length || !joined[index]) { split(start, index); start = index + 1; }
+  return words.reduce((out, word, index) => index === 0 ? word : out + (joined[index - 1] ? NBSP : " ") + word, "");
 }
 
 const SKIP = new Set(["TEXTAREA", "INPUT", "CODE", "PRE", "SCRIPT", "STYLE"]);
