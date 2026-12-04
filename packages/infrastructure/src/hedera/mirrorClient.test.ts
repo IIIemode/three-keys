@@ -186,6 +186,16 @@ describe("MirrorClient", () => {
     const unavailable = new MirrorClient("https://mirror.example", (async () => response({}, 503)) as typeof fetch);
     await expect(unavailable.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 1n, data: "0x00" })).rejects.toThrow("mirror 503");
   });
+  it("sends the simulation value as a JSON number, which the mirror requires", async () => {
+    let sent: unknown;
+    const client = new MirrorClient("https://mirror.example", (async (_input: string | URL | Request, init?: RequestInit) => { sent = JSON.parse(String(init?.body)); return response({ result: "0x" }); }) as typeof fetch);
+    await expect(client.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 100_000_000n, data: "0x00" })).resolves.toEqual({ ok: true });
+    expect((sent as { value: unknown }).value).toBe(100_000_000);
+  });
+  it("throws on a 400 the mirror could not parse instead of reporting a simulation revert", async () => {
+    const badRequest = new MirrorClient("https://mirror.example", (async () => response({ _status: { messages: [{ message: "Bad Request", detail: "JSON parse error: Cannot coerce String value" }] } }, 400)) as typeof fetch);
+    await expect(badRequest.simulateContractCall({ from: "0x1", to: "0x2", valueTinybar: 1n, data: "0x00" })).rejects.toThrow("simulation request rejected (Bad Request)");
+  });
 
   it("reads a topic submit key in both mirror encodings", async () => {
     const submitKey = "02" + "a".repeat(64);
