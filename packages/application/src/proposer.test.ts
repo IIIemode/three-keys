@@ -179,6 +179,13 @@ describe("Proposer", () => {
     const h = harness({ ...emptyProposerJournal(), proposals: [outstanding] });
     await h.proposer.tick(); expect(h.calls()).not.toContain("create"); expect(h.journal().requestCursor).toBe(0);
   });
+  it("holds the cap for a journal proposal through its expiry + 60 s second and opens the waiting request one second later", async () => {
+    const E = 1540; const held = { ...published(), pitchId: "older", state: "executed" as const, body: { ...built(), scheduleMemo: "older", payableTinybar: 9_950n } };
+    const h = harness({ ...emptyProposerJournal(), proposals: [held] });
+    const at = (sec: number) => { h.setNow(sec * 1000); h.setQuote({ amountInTinybar: 100n, to: "USDC", amountOut: 1_000n, fetchedAtMs: sec * 1000 }); };
+    at(E + 60); await h.proposer.tick(); expect(h.calls()).not.toContain("create"); expect(h.journal().requestCursor).toBe(0); expect(h.journal().skips).toEqual([]);
+    at(E + 61); await h.proposer.tick(); expect(h.calls()).toContain("create");
+  });
   it("enforces the payer budget before ScheduleCreate", async () => {
     const records = [1, 2, 3].map((n) => ({ ...published({ ...built(`0.0.${n + 20}`), scheduleMemo: `old-${n}` }), pitchId: `old-${n}`, state: "failed" as const }));
     const h = harness({ ...emptyProposerJournal(), proposals: records }, "SUCCESS", { ...config, maxSchedulesPerDay: 4 }); await h.proposer.tick();

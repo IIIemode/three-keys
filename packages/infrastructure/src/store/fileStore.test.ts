@@ -31,6 +31,11 @@ describe("file stores", () => {
     await Promise.all([store.reserve("0.0.1", 10n, 100n), store.reserve("0.0.2", 20n, 100n)]);
     await expect(store.ownOutstandingSignedTinybar(1n)).resolves.toBe(30n);
   });
+  it("keeps a reservation in the reserved sum through its expiry + 60 s second and drops it at + 61", async () => {
+    const p = await paths(); const store = new FileOutstanding(p.outstanding); await store.reserve("0.0.1", 10n, 100n);
+    await expect(store.ownOutstandingSignedTinybar(160n)).resolves.toBe(10n);
+    await expect(store.ownOutstandingSignedTinybar(161n)).resolves.toBe(0n);
+  });
   it("serializes concurrent decision writes so both durable writes persist", async () => {
     const p = await paths(); const store = new FileDecisionStore(p.decisions);
     await Promise.all([store.markInflight("pitch-a", "0.0.1"), store.markInflight("pitch-b", "0.0.2")]);
