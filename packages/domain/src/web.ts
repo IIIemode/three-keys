@@ -114,18 +114,20 @@ export type TreasuryDebit = { atSec: number; tinybar: bigint };
  * Proposer limits seen from the public side. The treasury cap is spent the way the policy counts it: every treasury debit
  * of the last 24 h on the mirror node (swap value plus the fees of executing it), plus the value of schedules still open.
  * The cap frees as those debits leave the 24 h window, so the next slot is timed by debit times, not schedule times.
- * An executed schedule (a failed swap too: its fees are debited) stays in the open sum until the debit list reaches its
- * execution second: a debit read that lags the schedule read, or fails, can only overstate the spend, never understate it.
+ * An executed schedule stays in the open sum until the debit list reaches its execution second (a failed swap leaves at once:
+ * the debit list and the policy take only successful transactions, so it never arrives there): a debit read that lags the schedule read, or fails, can only overstate the spend, never understate it.
  * When open schedules alone keep the spend over the cap after every debit has left the window, the next slot is now + 24 h:
  * an open schedule that executes debits now or later and frees its value no earlier than 24 h after that, one that expires
- * frees sooner, so the later bound never promises a slot the proposer could not open.
+ * frees sooner, so the later bound never names a slot before those open schedules can free one.
  *
  * This is not the proposer's count, and it does not need to be. The proposer (`proposer.ts`) adds the value of its own
  * journal's published, executed, failed-swap and rejected proposals until their expiry + 60 s, and each agent reserves a
  * final yes until the expiry + 60 s; both read journals the public page never sees. The panel sees only mirror data, so it
  * keeps an open or executed schedule counted until the debit list covers it: it may drop an executed schedule earlier than
- * the proposer does, but only once the real debit (swap value plus fees, or only the fees of a failed swap) has replaced
- * it, so its figure never falls below what actually left the treasury: it can only overstate, never understate.
+ * the proposer does, but only once the real debit (swap value plus fees) has replaced it, so its spend figure never falls
+ * below what the policy counts. Its next slot can still come earlier than the proposer's: the proposer keeps an executed or
+ * rejected proposal counted until expiry + 60 s, so a pitch sent at the slot the panel names may wait in the queue (not be
+ * skipped) for up to one schedule lifetime.
  */
 export function roomLimits(schedules: readonly ProposedSchedule[], nowMs: number, config: RoomLimitConfig, debits: readonly TreasuryDebit[]): RoomLimits {
   const day = schedules.filter((item) => item.atMs > nowMs - DAY && item.atMs <= nowMs).sort((a, b) => a.atMs - b.atMs);

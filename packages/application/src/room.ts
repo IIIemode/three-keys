@@ -26,10 +26,11 @@ function decode(message: TopicMessage): unknown | null { try { return JSON.parse
 function seconds(timestamp: string): number | null { const match = /^(\d+)(?:\.\d+)?$/.exec(timestamp); return match === null ? null : Number(match[1]); }
 /**
  * States whose amount may still reach the treasury debits: open schedules, and executed ones until the debit list reaches
- * their execution second. A failed swap is an execution too: its fees are debited, so it counts like `executed`.
+ * their execution second. A failed swap is not counted: its transaction did not succeed, so it never enters the success-only
+ * debit list the policy counts (`treasuryDebitsLast24h`), and keeping its value would close the form for 24 h for nothing.
  */
 function committedState(state: RoomPitchState): boolean {
-  return state === "executed" || state === "swapFailed" || state === "settling" || state === "deliberating" || state === "rejecting";
+  return state === "executed" || state === "settling" || state === "deliberating" || state === "rejecting";
 }
 /** The execution second by string parsing: `Number("S.999999999")` rounds up to `S+1` and would keep a debited swap in the open sum. */
 function executedAt(timestamp: string | undefined): { executedAtSec?: number } {

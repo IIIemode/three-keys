@@ -150,14 +150,11 @@ describe("RoomIndexer verdicts", () => {
     const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => state.debits, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
     await indexer.tick(); return { w, indexer, state };
   }
-  it("keeps a failed swap in the open sum until the debit list reaches its execution second, like an executed one", async () => {
-    const { w, indexer, state } = await debitWorld("CONTRACT_REVERT_EXECUTED");
+  it("drops a failed swap from the open sum at once: its transaction never enters the success-only debit list the policy counts", async () => {
+    const { w, indexer } = await debitWorld("CONTRACT_REVERT_EXECUTED");
     w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = NOW + 3_000; await indexer.tick();
     expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("swapFailed");
-    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
-    // the fee debit arrives: only the fee is spent, the swap value never left the treasury
-    state.debits = [{ atSec: SEC - 30, tinybar: 3_000_000n }]; w.clock.value = NOW + 6_000; await indexer.tick();
-    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("3000000");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("0");
   });
   it("reads the execution second from the timestamp text, so S.999999999 is second S and its debit at S releases the swap", async () => {
     const { w, indexer, state } = await debitWorld("SUCCESS");
