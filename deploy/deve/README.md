@@ -54,7 +54,7 @@ ufw allow in on <bridge> from 172.20.0.0/16 to 172.20.0.1 port 8795 proto tcp
 
 ## Agents and proposer
 
-Copy only tracked sources for the first deploy: `git archive HEAD | ssh hetzner-n8n 'install -d -m 755 /opt/three-keys/app && tar -x -C /opt/three-keys/app'`, then run `deploy/deve/install.sh` as root on `hetzner-n8n`. The server must already contain root-only `/etc/three-keys/fal.env` and `/etc/three-keys/openai.env`.
+Copy only tracked sources for the first deploy: `git archive HEAD | ssh hetzner-n8n 'install -d -m 755 /opt/three-keys/app && tar -x -C /opt/three-keys/app'`, then run `deploy/deve/install.sh` as root on `hetzner-n8n`. The server must already contain root-only `/etc/three-keys/fal.env` and `/etc/three-keys/openai.env`; `/etc/three-keys/proposer.env`, written later by `push-keys.sh`, gets the same owner and mode check on every run once it exists.
 
 For a redeploy, keep the committee running while the release is prepared:
 
