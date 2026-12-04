@@ -88,6 +88,13 @@ describe("room limits", () => {
     expect(roomLimits([{ atMs: now - 9_500_000, amountTinybar: 100n, committed: true, executedAtSec: (now - 9_000_000) / 1000 }], now, config, debits).nextSlotAtMs).toBe(now - 9_000_000 + 86_400_000);
     expect(roomLimits([], now, config, [{ atSec: (now - 90_000_000) / 1000, tinybar: 450n }]).treasurySpentTodayTinybar).toBe("0");
   });
+  it("names now + 24 h when open schedules keep the spend over the cap after every debit leaves: an executing schedule frees no earlier", () => {
+    // spent 50 (debit, leaves in 1 h) + 420 open of 500, min pitch 100: with the debit gone 420 + 100 is still over the cap
+    const open = [{ atMs: now - 60_000, amountTinybar: 420n, committed: true }];
+    const limits = roomLimits(open, now, config, [{ atSec: (now - 82_800_000) / 1000, tinybar: 50n }]);
+    expect(limits).toMatchObject({ treasurySpentTodayTinybar: "470", nextSlotAtMs: now + 86_400_000 });
+    expect(roomLimits(open, now, config, []).nextSlotAtMs).toBe(now + 86_400_000);
+  });
   it("ignores schedules older than a day", () => {
     expect(roomLimits([{ atMs: now - 90_000_000, amountTinybar: 400n, committed: true }], now, config, [])).toMatchObject({ schedulesToday: 0, treasurySpentTodayTinybar: "0", nextSlotAtMs: null });
   });

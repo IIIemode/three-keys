@@ -24,6 +24,18 @@ const EXPIRY_GRACE_SEC = 10;
 
 function decode(message: TopicMessage): unknown | null { try { return JSON.parse(new TextDecoder().decode(Buffer.from(message.messageBase64, "base64"))); } catch { return null; } }
 function seconds(timestamp: string): number | null { const match = /^(\d+)(?:\.\d+)?$/.exec(timestamp); return match === null ? null : Number(match[1]); }
+/**
+ * States whose amount may still reach the treasury debits: open schedules, and executed ones until the debit list reaches
+ * their execution second. A failed swap is an execution too: its fees are debited, so it counts like `executed`.
+ */
+function committedState(state: RoomPitchState): boolean {
+  return state === "executed" || state === "swapFailed" || state === "settling" || state === "deliberating" || state === "rejecting";
+}
+/** The execution second by string parsing: `Number("S.999999999")` rounds up to `S+1` and would keep a debited swap in the open sum. */
+function executedAt(timestamp: string | undefined): { executedAtSec?: number } {
+  const sec = timestamp === undefined ? null : seconds(timestamp);
+  return sec === null ? {} : { executedAtSec: sec };
+}
 function proposal(value: unknown): Proposal | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
@@ -61,7 +73,7 @@ export class RoomIndexer {
     const now = this.deps.nowMs();
     const pitches = this.proposed.map((pitch) => ({ ...pitch, verdicts: [...pitch.verdicts] }));
     const open = pitches.find((pitch) => !isTerminalState(pitch.state));
-    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: pitch.state === "executed" || pitch.state === "settling" || pitch.state === "deliberating" || pitch.state === "rejecting", ...(pitch.executedTimestamp === undefined ? {} : { executedAtSec: Math.floor(Number(pitch.executedTimestamp)) }) }));
+    const schedules = pitches.map((pitch) => ({ atMs: (pitch.createdAtSec ?? 0) * 1000, amountTinybar: BigInt(pitch.amountTinybar), committed: committedState(pitch.state), ...executedAt(pitch.executedTimestamp) }));
     return {
       asOf: this.lastPollAt ?? 0,
       open: open === undefined ? null : { pitchId: open.pitchId, scheduleId: open.scheduleId!, expirationSec: open.expirationSec ?? null },

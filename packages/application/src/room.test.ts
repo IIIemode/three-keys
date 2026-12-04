@@ -141,6 +141,30 @@ describe("RoomIndexer verdicts", () => {
     fail = true; w.clock.value = NOW + 9_000;
     await expect(indexer.tick()).rejects.toThrow("mirror 503");
     expect(indexer.polledAt()).toBe(NOW + 6_000);
+    // the failed read keeps the last debit list: the published figure does not drop to the open sum alone
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe((open + 20_000_000n).toString());
+  });
+  /** An indexer whose debit list the test controls, with the inner result of every executed schedule fixed. */
+  async function debitWorld(inner: string) {
+    const w = await proposedWorld(); const state = { debits: [] as { atSec: number; tinybar: bigint }[] };
+    const indexer = new RoomIndexer({ mirror: w.mirror, outcomes: { scheduledInnerResultAt: async () => inner }, verifier: fakeVerifier, committee: () => committeeMembers, topics: () => topics, treasuryAccountId: () => "0.0.999", treasuryDebits: async () => state.debits, nowMs: () => w.clock.value, maxRequestAgeSec: 300, limits });
+    await indexer.tick(); return { w, indexer, state };
+  }
+  it("keeps a failed swap in the open sum until the debit list reaches its execution second, like an executed one", async () => {
+    const { w, indexer, state } = await debitWorld("CONTRACT_REVERT_EXECUTED");
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.0` })); w.clock.value = NOW + 3_000; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("swapFailed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("100000000");
+    // the fee debit arrives: only the fee is spent, the swap value never left the treasury
+    state.debits = [{ atSec: SEC - 30, tinybar: 3_000_000n }]; w.clock.value = NOW + 6_000; await indexer.tick();
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("3000000");
+  });
+  it("reads the execution second from the timestamp text, so S.999999999 is second S and its debit at S releases the swap", async () => {
+    const { w, indexer, state } = await debitWorld("SUCCESS");
+    state.debits = [{ atSec: SEC - 30, tinybar: 120_000_000n }];
+    w.schedules.set("0.0.900", schedule({ executedTimestamp: `${SEC - 30}.999999999` })); w.clock.value = NOW + 3_000; await indexer.tick();
+    expect(indexer.pitch("pitch-aaaaaaaa")!.state).toBe("executed");
+    expect(indexer.snapshot().limits.treasurySpentTodayTinybar).toBe("120000000");
   });
   it("counts committee signatures by the committee's key prefixes, not by fee payers", async () => {
     const w = await proposedWorld(); const [claude, gpt] = committeeMembers as [typeof committeeMembers[0], typeof committeeMembers[0]];
