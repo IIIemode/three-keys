@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { bodyHash, dailyCapRemainingTinybar, decide, evaluatePolicy, formatHbar, pegCheck, type Pitch, type PolicyConfig, type PolicyInput, type ScheduledSwapBody } from "@three-keys/domain";
 import type { ClockPort, DecisionStorePort, DexPort, LlmPort, MarketDeskPort, MirrorPort, OutstandingPort, PriorDecision, RecentVerdict, ScheduleDecoderPort, SignerPort, StoredVerdict, VerdictHistoryPort, VerdictTopicPort } from "./ports.js";
 
@@ -17,6 +16,7 @@ export type DeliberateDeps = {
   signer: SignerPort;
   verdictHistory: VerdictHistoryPort;
   clock: ClockPort;
+  newDelimiter: () => string; // a fresh unguessable delimiter per prompt around untrusted text; randomness belongs to the composition root
   config: PolicyConfig;
   proposerAccountId: string;
   agent: string;
@@ -34,7 +34,7 @@ type Gathered = Omit<PolicyInput, "pitch" | "body" | "envelopeBodyHash" | "confi
 export type PromptFacts = Pick<Gathered, "quote" | "peg" | "executedLast24hTinybar" | "ownOutstandingSignedTinybar" | "stress" | "treasuryBalanceTinybar" | "recentVerdicts">;
 
 /** The user message every committee member sends to its LLM; exported so the offline persona check runs on the same text. */
-export function deliberationPrompt(agent: string, config: PolicyConfig, input: DeliberateInput, body: ScheduledSwapBody, gathered: PromptFacts, delimiter: string = randomUUID()): string {
+export function deliberationPrompt(agent: string, config: PolicyConfig, input: DeliberateInput, body: ScheduledSwapBody, gathered: PromptFacts, delimiter: string): string {
   // The peg guard reads only for USDC: another target has no reading by design, which is not a failed read.
   const target = input.pitch.action.to;
   const peg = target !== "USDC" ? `not applicable (target ${target})`
@@ -111,7 +111,7 @@ export class Deliberate {
   }
 
   private prompt(input: DeliberateInput, body: ScheduledSwapBody, gathered: Gathered): string {
-    return deliberationPrompt(this.deps.agent, this.deps.config, input, body, gathered);
+    return deliberationPrompt(this.deps.agent, this.deps.config, input, body, gathered, this.deps.newDelimiter());
   }
 
   private async publish(pitchId: string, scheduleId: string, verdictBodyHash: string, vote: "yes" | "no", reasons: string[], atMs: number): Promise<void> {

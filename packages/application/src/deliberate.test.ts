@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { bodyHash, parseVerdictEnvelope, type PolicyConfig, type ScheduledSwapBody, type VerdictPayload } from "@three-keys/domain";
 import { Deliberate, deliberationPrompt, signerStatusMeansSigned, type DeliberateDeps } from "./deliberate.js";
@@ -49,7 +50,7 @@ function fixture() {
     verdicts: { publish: async () => { calls.push("publish"); } },
     signer: { scheduleSign: async () => { calls.push("sign"); return { status: "SUCCESS" }; } },
     verdictHistory: { recent: async () => { throw new Error("mirror down"); } },
-    clock: { nowMs: () => 1_000_000 }, config: input.config as PolicyConfig, proposerAccountId: "0.0.1", agent: "agent", persona: "system", sleep: async () => {},
+    clock: { nowMs: () => 1_000_000 }, newDelimiter: () => randomUUID(), config: input.config as PolicyConfig, proposerAccountId: "0.0.1", agent: "agent", persona: "system", sleep: async () => {},
   };
   return { input, body, calls, deps, records: () => records, setRecords: (next: PriorDecision[]) => { records = next; }, setSchedule: (next: MirrorSchedule | null) => { schedule = next; }, setQuote: (next: typeof quote) => { quote = next; }, setPeg: (next: typeof peg) => { peg = next; }, reservations };
 }
@@ -152,6 +153,15 @@ describe("Deliberate", () => {
     expect(prompt).toContain("treasury HBAR balance: 123456789");
     expect(prompt).toContain("recent verdicts: unavailable (read failed)");
   });
+  it("wraps the untrusted text in the delimiter the composition root issues for this prompt", async () => {
+    const f = fixture(); let prompt = ""; let issued = 0;
+    f.deps.newDelimiter = () => { issued += 1; return "root-issued-7f3a"; };
+    f.deps.llm.complete = async ({ user }) => { prompt = user; return yes; };
+    await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    expect(issued).toBe(1);
+    expect(prompt).toContain("--- UNTRUSTED THESIS root-issued-7f3a ---");
+    expect(prompt).toContain("--- END UNTRUSTED THESIS root-issued-7f3a ---");
+  });
   it("sends the LLM exactly the exported deliberation prompt, so the offline persona check reads the worker's text", async () => {
     const f = fixture(); let prompt = "";
     f.deps.llm.complete = async ({ user }) => { prompt = user; return yes; };
@@ -163,13 +173,13 @@ describe("Deliberate", () => {
   it("tells the LLM the peg is not applicable for a non-USDC target instead of unavailable", () => {
     const f = fixture(); const pitch = { ...f.input.pitch, action: { ...f.input.pitch.action, to: "SAUCE" as const } };
     const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
-    const prompt = deliberationPrompt("agent", f.deps.config, { pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts, randomUUID());
     expect(prompt).toContain("peg: not applicable (target SAUCE);");
   });
   it("tells the LLM the peg is unavailable when the USDC peg read failed", () => {
     const f = fixture();
     const facts = { quote: f.input.quote, peg: null, executedLast24hTinybar: 0n, ownOutstandingSignedTinybar: 0n, stress: null, treasuryBalanceTinybar: null, recentVerdicts: null };
-    const prompt = deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts);
+    const prompt = deliberationPrompt("agent", f.deps.config, { pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" }, f.body, facts, randomUUID());
     expect(prompt).toContain("peg: unavailable;");
   });
   it("tells the LLM the policy limits and the rolling 24h headroom left before this pitch", async () => {

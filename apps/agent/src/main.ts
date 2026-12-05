@@ -145,7 +145,7 @@ export function composeAgent(config: AgentConfig, gate: Extract<StartupResult, {
   return {
     deliberate: new Deliberate({
       mirror, decoder: adapters.decoder(), dex: adapters.dex(), market: adapters.market(), decisions: adapters.decisions(),
-      outstanding: adapters.outstanding(), llm: adapters.llm(), verdicts: adapters.verdicts(), signer: adapters.signer(), clock: adapters.clock(),
+      outstanding: adapters.outstanding(), llm: adapters.llm(), verdicts: adapters.verdicts(), signer: adapters.signer(), clock: adapters.clock(), newDelimiter: () => crypto.randomUUID(),
       // Members come from the startup gate, which already matched them against the treasury key on Hedera.
       verdictHistory: new TopicVerdictHistory({ mirror, verifier: adapters.verifier(), members: gate.members, topicId: config.topics.verdicts }),
       config: config.policy, proposerAccountId: config.proposerAccountId, agent: config.agent, persona: gate.persona, log,
