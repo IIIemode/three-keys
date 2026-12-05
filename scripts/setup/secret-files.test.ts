@@ -113,3 +113,25 @@ describe("scripts/visitor.ts", () => {
     expect(result.stderr).toContain("visitor key file is malformed");
   });
 });
+
+describe("operator env file (scripts/setup/hedera.ts, visitor new)", () => {
+  const unsafeEnvHome = (): string => {
+    const home = tempHome();
+    const env = join(home, ".config", "ethglobal", "hedera.env");
+    secret(env, "HEDERA_ACCOUNT_ID=0.0.1\nHEDERA_PRIVATE_KEY=x\n");
+    chmodSync(env, 0o644);
+    return home;
+  };
+
+  it("hedera.ts stops before any network call when hedera.env is readable by others", async () => {
+    const result = await run(process.execPath, ["scripts/setup/hedera.ts"], { HOME: unsafeEnvHome(), HEDERA_OPERATOR_ID: "0.0.1", HEDERA_OPERATOR_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain("hedera.env must be a regular file owned by this user with mode 600");
+  });
+
+  it("visitor new refuses to use an operator env file readable by others", async () => {
+    const result = await run(process.execPath, ["--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", "scripts/visitor.ts", "new", "demo"], { HOME: unsafeEnvHome(), HEDERA_ACCOUNT_ID: "0.0.1", HEDERA_PRIVATE_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("operator env file must be a regular file owned by this user with mode 600");
+  });
+});

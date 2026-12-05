@@ -112,6 +112,18 @@ export function pollIsStale(poll: PollState, nowMs: number): boolean {
   return poll.lastError !== null || nowMs - (poll.lastOkAtMs ?? poll.firstAttemptAtMs) > STALE_AFTER_INTERVALS * poll.intervalMs;
 }
 
+/** A submit attempt: the pitch id and the form it was built from. */
+export type PitchAttempt = { pitchId: string; form: string };
+
+/**
+ * The pitch id for a submit. A failed submit leaves its attempt behind, and a retry of the same form reuses that id:
+ * when HCS took the first message but its answer was lost, the proposer skips the second one as a duplicate pitchId
+ * instead of proposing the same pitch twice. A changed form is a new pitch with a new id.
+ */
+export function pitchAttemptFor(previous: PitchAttempt | null, form: string, freshPitchId: () => string): PitchAttempt {
+  return previous !== null && previous.form === form ? previous : { pitchId: freshPitchId(), form };
+}
+
 /** The committee's role from the opening clause of its ENS `agent-context` ("You are the committee's risk officer." or "...contrarian quant: you ..."), or null: a role is never guessed. */
 export function committeeRole(agentContext: string): string | null {
   const match = /^\s*You are the committee['\u2019]s ([A-Za-z][A-Za-z -]{1,40}?)[.:]/.exec(agentContext);

@@ -113,3 +113,29 @@ describe("client form", () => {
     expect(document.querySelector('[data-key="filter-executed"]')!.getAttribute("aria-pressed")).toBe("true"); expect(rows()).toBe(10);
   });
 });
+
+describe("pitch submit after a lost relay answer", () => {
+  beforeEach(() => { vi.useFakeTimers(); document.body.innerHTML = '<main id="app"></main>'; localStorage.clear(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.doUnmock("./client/visitor.js"); vi.resetModules(); localStorage.clear(); });
+
+  it("retries the same form with the same pitchId, so the proposer skips the copy HCS may already hold; a new form gets a new id", async () => {
+    localStorage.setItem("three-keys-visitor-v1", JSON.stringify({ privateKeyHex: "aa", accountId: "0.0.7" }));
+    const sent: string[] = []; let loseAnswer = true;
+    vi.doMock("./client/visitor.js", async (original) => ({ ...(await original<typeof import("./client/visitor.js")>()), signAndRelay: async (_visitor: unknown, _topic: string, pitchJson: string) => {
+      sent.push((JSON.parse(pitchJson) as { pitchId: string }).pitchId);
+      if (loseAnswer) { loseAnswer = false; throw new TypeError("network error after HCS took the message"); }
+      return { sequence: 5, transactionId: "0.0.7@1.000000001" };
+    } }));
+    const committee = { ...(answers["/api/committee"] as object), ready: true, reason: "ready", committee: { treasuryAccountId: "0.0.1", topics: { requests: "0.0.3", proposals: "0.0.4", verdicts: "0.0.5" }, members: [] } };
+    vi.stubGlobal("fetch", async (path: string) => new Response(JSON.stringify(path === "/api/committee" ? committee : path === "/api/time" ? { serverTimeMs: Date.now() } : answers[path] ?? { error: "pitch not found" }), { status: answers[path] !== undefined || path === "/api/committee" || path === "/api/time" ? 200 : 404, headers: { "content-type": "application/json" } }));
+    await import("./client.js"); await vi.advanceTimersByTimeAsync(50);
+    const form = document.querySelector<HTMLFormElement>("form")!; const thesis = document.querySelector<HTMLTextAreaElement>("#thesis")!;
+    const submit = async (): Promise<void> => { form.dispatchEvent(new Event("submit", { cancelable: true })); await vi.advanceTimersByTimeAsync(50); };
+    thesis.value = "Move 1 HBAR into USDC to cut exposure to HBAR swings."; await submit();
+    expect(sent).toHaveLength(1); expect(thesis.value).not.toBe("");
+    await submit();
+    expect(sent).toHaveLength(2); expect(sent[1]).toBe(sent[0]);
+    thesis.value = "A different pitch: diversify part of the treasury into USDC."; await submit();
+    expect(sent).toHaveLength(3); expect(sent[2]).not.toBe(sent[0]);
+  });
+});

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { chipLabel, exampleForForm, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
+import { chipLabel, exampleForForm, pitchAttemptFor, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
@@ -268,5 +268,17 @@ describe("the pitch panel's title", () => {
     expect(pitchTitle({ ...base, payer: null })).toBe("Pitch");
     expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-aaaaaaaa", sequence: 1, at: 1 } })).toBe("Your pitch");
     expect(pitchTitle({ ...base, payer: null, submitted: { pitchId: "pitch-bbbbbbbb", sequence: 1, at: 1 } })).toBe("Pitch");
+  });
+});
+
+describe("pitch id of a submit retry", () => {
+  const fresh = (() => { let n = 0; return () => `pitch-${++n}`; })();
+  it("reuses the failed attempt's pitch id for the same form, so a pitch HCS already took is skipped as a duplicate", () => {
+    const first = pitchAttemptFor(null, "form-a", fresh);
+    expect(pitchAttemptFor(first, "form-a", fresh)).toEqual(first);
+  });
+  it("gives a changed form a new pitch id", () => {
+    const first = pitchAttemptFor(null, "form-a", fresh);
+    expect(pitchAttemptFor(first, "form-b", fresh).pitchId).not.toBe(first.pitchId);
   });
 });
