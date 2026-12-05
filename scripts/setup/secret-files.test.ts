@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -234,11 +234,11 @@ describe("spikes/s4/env.sh (ENS spike sends)", () => {
     writeFileSync(join(bin, "cast"), `#!/bin/sh\necho "$@" >> "${calls}"\n`, { mode: 0o755 });
     return { home, calls };
   };
-  const send = (home: string) => run("bash", ["-c", "source spikes/s4/env.sh && sendo 0x1 'f()' && senda 0x1 'f()'"], { HOME: home });
+  const send = (home: string, fn: "sendo" | "senda") => run("bash", ["-c", `source spikes/s4/env.sh && ${fn} 0x1 'f()'`], { HOME: home });
 
-  it("sends nothing when the keystore password file is readable by others", async () => {
+  it.each(["sendo", "senda"] as const)("%s sends nothing when the keystore password file is readable by others", async (fn) => {
     const { home, calls } = s4(0o644);
-    const result = await send(home);
+    const result = await send(home, fn);
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("keystore.pass must be a regular file owned by this user with mode 600");
     expect(existsSync(calls)).toBe(false);
@@ -246,8 +246,8 @@ describe("spikes/s4/env.sh (ENS spike sends)", () => {
 
   it("sends as owner and agent when the password file is safe", async () => {
     const { home, calls } = s4(0o600);
-    const result = await send(home);
-    expect(result.code).toBe(0);
-    expect(existsSync(calls)).toBe(true);
+    expect((await send(home, "sendo")).code).toBe(0);
+    expect((await send(home, "senda")).code).toBe(0);
+    expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([expect.stringContaining("--account ethglobal-test"), expect.stringContaining("--account ethglobal-agent")]);
   });
 });
