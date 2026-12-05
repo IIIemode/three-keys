@@ -42,6 +42,11 @@ export function lastVerdictText(raw: string): string {
 
 export function clock(timeMs: number): string { return new Date(timeMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 
+/** A future moment as the room states it: the clock alone on the visitor's current calendar day, with the date on any other day. */
+export function slotTime(atMs: number, nowMs: number): string {
+  return new Date(atMs).toDateString() === new Date(nowMs).toDateString() ? clock(atMs) : `${new Date(atMs).toLocaleDateString([], { month: "short", day: "numeric" })} ${clock(atMs)}`;
+}
+
 /**
  * The next slot as the panel can honestly state it: "open now" only when nothing blocks; otherwise a lower bound, never a
  * promise, and what the proposer does with a pitch sent before it - the hourly limit and the spending cap keep it queued until it
@@ -52,8 +57,7 @@ export function nextSlotText(limits: RoomSnapshot["limits"], nowMs: number): str
   if (limits.nextSlotAtMs === null) return "open now";
   const age = limits.maxRequestAgeSec % 60 === 0 ? `${limits.maxRequestAgeSec / 60} min` : `${limits.maxRequestAgeSec} s`;
   const skipped = limits.schedulesToday >= limits.maxSchedulesPerDay;
-  const when = new Date(limits.nextSlotAtMs).toDateString() === new Date(nowMs).toDateString() ? clock(limits.nextSlotAtMs) : `${new Date(limits.nextSlotAtMs).toLocaleDateString([], { month: "short", day: "numeric" })} ${clock(limits.nextSlotAtMs)}`;
-  return `not before ${when} - a pitch sent earlier ${skipped ? "is skipped" : `waits in the queue and is dropped after ${age} if the limit still holds`}`;
+  return `not before ${slotTime(limits.nextSlotAtMs, nowMs)} - a pitch sent earlier ${skipped ? "is skipped" : `waits in the queue and is dropped after ${age} if the limit still holds`}`;
 }
 
 /** Why the form cannot send right now, or null. The server is stricter; this only avoids a request that will go stale in the proposer's queue. */
@@ -223,9 +227,9 @@ export function sponsorLimitsText(limits: AccountLimits): string {
 }
 
 /** The line under the account: how many pitches this account may still open today, and when the next one frees up. */
-export function pitchesLeftText(allowance: PayerAllowance, max: number): string {
+export function pitchesLeftText(allowance: PayerAllowance, max: number, nowMs: number): string {
   if (allowance.left > 0) return `Pitches left today for this account: ${allowance.left} of ${max}`;
-  return `No pitches left for this account today.${allowance.nextAtMs === null ? "" : ` The next one opens at ${clock(allowance.nextAtMs)}.`}`;
+  return `No pitches left for this account today.${allowance.nextAtMs === null ? "" : ` The next one opens at ${slotTime(allowance.nextAtMs, nowMs)}.`}`;
 }
 
 /** Why a request the proposer skipped reads as it does; the time is left out when it cannot be computed, never invented. */
@@ -236,11 +240,11 @@ export function skipDetail(pitch: RoomPitch, context: { room: RoomSnapshot | nul
       const max = room?.limits.maxProposalsPerPayerPerDay;
       if (room === null || max === undefined) return "Skipped. Likely reason: this account used up its pitches for the last 24 hours.";
       const next = payerAllowance(room.pitches, pitch.payer, nowMs, max).nextAtMs;
-      return `Skipped. Likely reason: this account already has ${max} pitches in the last 24 hours.${next === null ? "" : ` The next one opens at ${clock(next)}.`}`;
+      return `Skipped. Likely reason: this account already has ${max} pitches in the last 24 hours.${next === null ? "" : ` The next one opens at ${slotTime(next, nowMs)}.`}`;
     }
     case "schedule budget": {
       const next = room?.limits.nextSlotAtMs ?? null;
-      return `Skipped. Likely reason: the room's schedule limit was used up.${next === null || next <= nowMs ? "" : ` Try again after ${clock(next)} (see Room limits).`}`;
+      return `Skipped. Likely reason: the room's schedule limit was used up.${next === null || next <= nowMs ? "" : ` Try again after ${slotTime(next, nowMs)} (see Room limits).`}`;
     }
     case "below minimum": case "per-pitch cap":
       return `Skipped. Likely reason: the amount is outside ${range === null ? "the allowed range" : `${formatHbar(range.minTinybar)}-${formatHbar(range.maxTinybar)} HBAR`}.`;
