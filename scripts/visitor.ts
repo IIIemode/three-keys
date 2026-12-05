@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { buildPitch as buildDomainPitch, canonicalVerdictPayload, parseVerdictEnvelope } from "@three-keys/domain";
-import { createTestnetProposerClient, HederaVerdictVerifier, keyFileIsSafe, MirrorClient } from "@three-keys/infrastructure";
+import { createTestnetProposerClient, HederaVerdictVerifier, keyFileIsSafe, MirrorClient, unsafeEnvFile } from "@three-keys/infrastructure";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/infrastructure/package.json"));
@@ -31,6 +31,8 @@ async function create(name: string): Promise<void> {
   const file = visitorPath(name); if (existsSync(file)) throw new Error("visitor key file already exists");
   const operatorEnvFile = join(homedir(), ".config", "ethglobal", "hedera.env");
   if (!(await keyFileIsSafe(operatorEnvFile))) throw new Error("operator env file must be a regular file owned by this user with mode 600");
+  const unsafeEnv = await unsafeEnvFile(process.execArgv); // the key may come from any --env-file, not only the documented one
+  if (unsafeEnv !== null) throw new Error(`${unsafeEnv} must be a regular file owned by this user with mode 600`);
   const operatorId = process.env.HEDERA_ACCOUNT_ID; const operatorKey = process.env.HEDERA_PRIVATE_KEY;
   if (operatorId === undefined || operatorKey === undefined) throw new Error("Hedera operator environment is missing");
   await mkdir(visitorDir, { recursive: true, mode: 0o700 });

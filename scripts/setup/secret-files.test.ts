@@ -129,6 +129,30 @@ describe("operator env file (scripts/setup/hedera.ts, visitor new)", () => {
     expect(result.stderr + result.stdout).toContain("hedera.env must be a regular file owned by this user with mode 600");
   });
 
+  // The documented hedera.env is safe here; the key actually comes from another --env-file that others can read.
+  const strayEnvHome = (): { home: string; stray: string } => {
+    const home = tempHome();
+    secret(join(home, ".config", "ethglobal", "hedera.env"), "HEDERA_ACCOUNT_ID=0.0.1\n");
+    const stray = join(home, "stray.env");
+    secret(stray, "PERSONA_EVAL_UNUSED=1\n");
+    chmodSync(stray, 0o644);
+    return { home, stray };
+  };
+
+  it("hedera.ts checks the env file it was actually given, not only the documented one", async () => {
+    const { home, stray } = strayEnvHome();
+    const result = await run(process.execPath, [`--env-file=${stray}`, "scripts/setup/hedera.ts"], { HOME: home, HEDERA_OPERATOR_ID: "0.0.1", HEDERA_OPERATOR_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain("stray.env must be a regular file owned by this user with mode 600");
+  });
+
+  it("visitor new checks the env file it was actually given, not only the documented one", async () => {
+    const { home, stray } = strayEnvHome();
+    const result = await run(process.execPath, [`--env-file=${stray}`, "--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", "scripts/visitor.ts", "new", "demo"], { HOME: home, HEDERA_ACCOUNT_ID: "0.0.1", HEDERA_PRIVATE_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("stray.env must be a regular file owned by this user with mode 600");
+  });
+
   it("visitor new refuses to use an operator env file readable by others", async () => {
     const result = await run(process.execPath, ["--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", "scripts/visitor.ts", "new", "demo"], { HOME: unsafeEnvHome(), HEDERA_ACCOUNT_ID: "0.0.1", HEDERA_PRIVATE_KEY: "x" });
     expect(result.code).not.toBe(0);
