@@ -50,6 +50,14 @@ agent_vendor() { case "$1" in claude) echo anthropic;; gpt) echo openai;; gemini
 agent_model() { case "$1" in claude) echo anthropic/claude-sonnet-5.5;; gpt) echo gpt-6.2-sol;; gemini) echo google/gemini-4-argon;; esac; }
 agent_prompt() { case "$1" in claude) echo claude-risk-officer;; gpt) echo gpt-growth-investor;; gemini) echo gemini-contrarian-quant;; esac; }
 read_text() { node "$HERE/ens-agent.ts" text "$1" "$2"; }
+read_addr() { node "$HERE/ens-agent.ts" addr "$1"; }
+# ENS profile of an agent (ENSIP-18 alias and description, ENSIP-12 avatar as a data: URI of a committed SVG).
+agent_role() { case "$1" in claude) echo "risk officer";; gpt) echo "growth investor";; gemini) echo "contrarian quant";; esac; }
+agent_alias() { case "$1" in claude) echo "Claude";; gpt) echo "GPT";; gemini) echo "Gemini";; esac; }
+agent_description() {
+  echo "$(agent_alias "$1"), the $(agent_role "$1"), holds one of the three keys of the Three Keys treasury on Hedera testnet. It signs a pitched HBAR swap only after the code checks pass and the pitch convinces it; two of three signatures execute the swap."
+}
+agent_avatar() { echo "data:image/svg+xml;base64,$(base64 < "$HERE/avatars/$1.svg" | tr -d '\n')"; }
 
 # Owner transaction. Retries only the public-RPC flakiness (nonce lag); anything else is a real failure.
 LAST_TX=""
@@ -155,6 +163,14 @@ ensure_records() { # name resolver key value [key value ...]
   local calls=() changed=""
   while [ $# -gt 0 ]; do
     key=$1; want=$2; shift 2
+    if [ "$key" = "addr(60)" ]; then # ETH address record (ENSIP-9), not a text record
+      cur=$(read_addr "$name")
+      if [ "$(lower "$cur")" != "$(lower "$want")" ]; then
+        calls+=("$(cast calldata 'setAddress(bytes,uint256,bytes)' "$dns" 60 "$want")")
+        changed="$changed $key"
+      fi
+      continue
+    fi
     cur=$(read_text "$name" "$key")
     if [ "$cur" != "$want" ]; then
       calls+=("$(cast calldata 'setText(bytes,string,string)' "$dns" "$key" "$want")")
@@ -187,7 +203,11 @@ for l in $LABELS; do
     hedera-account "$(jq -r ".agents.$l.feeAccount" "$DEPLOY")" \
     vendor "$(agent_vendor "$l")" \
     model "$(agent_model "$l")" \
-    agent-context "$(cat "$ROOT/prompts/$(agent_prompt "$l").md")"
+    agent-context "$(cat "$ROOT/prompts/$(agent_prompt "$l").md")" \
+    alias "$(agent_alias "$l") ($(agent_role "$l"))" \
+    description "$(agent_description "$l")" \
+    avatar "$(agent_avatar "$l")" \
+    "addr(60)" "$(agent_addr "$l")"
 done
 
 # --- 4. roles: each agent gets `last-verdict` on ITS OWN resolver only; the spike key loses it -----------
@@ -228,9 +248,10 @@ PARENT_DNS=$(dnsenc "$PARENT_NAME")
 for l in $LABELS; do
   a=$(agent_addr "$l"); r=$(agent_resolver "$l"); dns=$(dnsenc "$(agent_name "$l")")
   tid=$(cast call "$USER_REGISTRY" 'findTokenId(string)(uint256)' "$l" | awk '{print $1}')
-  for key in agent-context hedera-pubkey hedera-account vendor model; do
+  for key in agent-context hedera-pubkey hedera-account vendor model alias description avatar; do
     neg "$l writes own $key" "$SEL_UNAUTHORIZED" "$a" "$r" "$SET_TEXT" "$dns" "$key" x
   done
+  neg "$l sets its own addr(60)" "$SEL_UNAUTHORIZED" "$a" "$r" 'setAddress(bytes,uint256,bytes)' "$dns" 60 "$a"
   neg "$l writes last-verdict on the parent resolver (parent name)" "$SEL_UNAUTHORIZED" "$a" "$PARENT_RESOLVER" "$SET_TEXT" "$PARENT_DNS" last-verdict x
   neg "$l writes last-verdict on the parent resolver (own name)" "$SEL_UNAUTHORIZED" "$a" "$PARENT_RESOLVER" "$SET_TEXT" "$dns" last-verdict x
   for o in $LABELS; do

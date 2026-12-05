@@ -21,12 +21,12 @@ Submit to 3 partners: **Hedera "Smartest DeFi Agent"**, **ENS "Best Integration 
 |---|---|---|---|
 | Hedera: AI agent decides and executes a DeFi action on Hedera | committee approves -> scheduled `ContractExecute` swap HBAR -> USDC/SAUCE on SaucerSwap V1 executes by itself | pitch -> 2 signatures -> swap | HashScan: executed inner CONTRACTCALL status, token transfer record, treasury balance delta (not just the schedule) |
 | Hedera bonus: limits, human-in-the-loop, decision log in HCS, multiple agents | deterministic policy at every signer; 3 independent agent processes; verdicts in an authenticated HCS topic before signing | live deliberation stream | topic on HashScan; policy tests |
-| Hedera rubric Integration (15 %) | threshold key whose signers are AIs; Schedule Service (vote = signature, two "no" = deletion); HCS; HTS; SaucerSwap | key + schedule + topic + swap in one flow | README table with all IDs |
-| Hedera rubric Success + Validation (35 %) | every visitor gets a testnet account and pays for their own pitch message | judge pitches on the live site | site counters from mirror node: accounts, pitches, txs |
+| Hedera rubric Integration (15%) | threshold key whose signers are AIs; Schedule Service (vote = signature, two "no" = deletion); HCS; HTS; SaucerSwap | key + schedule + topic + swap in one flow | README table with all IDs |
+| Hedera rubric Success + Validation (35%) | every visitor gets a testnet account and pays for their own pitch message | judge pitches on the live site | site counters from mirror node: accounts, pitches, txs |
 | Hedera rubric Innovation | AI agents as native threshold-key signers; no custom multisig contract | jailbreak pitch: one agent says yes, nothing moves | video + transcript + e2e test |
 | ENS: names resolve, no hardcoded values, live demo | `threekeys.eth` (Sepolia ENSv2) is the **source of truth**: backend and every worker resolve committee members and their Hedera public keys at startup and refuse to run if they do not match the live treasury key on Hedera | site and workers load the committee only from ENS | live demo link; startup log "ENS committee == Hedera treasury key" |
 | ENS theme: Enhanced Access Control, ENSIP-26 | each agent writes only `last-verdict` on its own resolver with its own Sepolia key; owner keeps `hedera-pubkey`, `agent-context` | agent record updates after a vote | agent-sent Sepolia txs; automated negative tests (revert) |
-| Uniswap: any part of the stack; FEEDBACK.md; README lists contracts and lines | **USDC peg guard**: before signing a swap into USDC, every signer reads the Uniswap v3 USDC/USDT pool on Ethereum (QuoterV2 spot + pool TWAP) and refuses if USDC is off-peg beyond 0.5 %; agents also get an "ETH/BTC market stress" number from Uniswap pools as reasoning input | UI shows peg value and its inputs live; deterministic test shows the trip | README: QuoterV2/pool addresses + file:line; `FEEDBACK.md`; form |
+| Uniswap: any part of the stack; FEEDBACK.md; README lists contracts and lines | **USDC peg guard**: before signing a swap into USDC, every signer reads the Uniswap v3 USDC/USDT pool on Ethereum (QuoterV2 spot + pool TWAP) and refuses if USDC is off-peg beyond 0.5%; agents also get an "ETH/BTC market stress" number from Uniswap pools as reasoning input | UI shows peg value and its inputs live; deterministic test shows the trip | README: QuoterV2/pool addresses + file:line; `FEEDBACK.md`; form |
 
 Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into USDC; a depegged stablecoin is the real risk of that action, and Uniswap's deepest stable pool is the reference every signer checks independently.
 
@@ -34,7 +34,7 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 1. **Visitor onboarding.** Browser generates a **secp256k1** key (localStorage, testnet only). Visitor solves an 18-bit PoW challenge (`sha256(salt:publicKey:nonce)`, HMAC-signed challenge, one use, 5 min); a separate **web sponsor** (not the proposer operator) creates its account with a CryptoCreate funded with 0.2 HBAR, keyed by the visitor's own public key. Limits are 30 accounts/day, 6/hour, and 3/client address/day (IPv4 address or IPv6 /64; a private or proxy address has no per-address quota, only the totals), enforced as the larger of the mirror node's count and the server's own attempt journal, plus creations in flight, and checked again inside the serialized queue; creation is serialized with a queue of at most 5. Visitor's first pitch is a `ConsensusSubmitMessage` to the open `requests` topic paid and signed by the visitor account. Wallet connect is out of scope.
 2. **Pitch** = structured action from the whitelist + thesis text (≤ 500 chars). Whitelist v2: `swap N HBAR -> USDC` (V1 pool 0.0.2661044) and `swap N HBAR -> SAUCE` (V1 pool 0.0.2656382) - one selector, one direction. Grants and token -> HBAR are cut.
-3. **Proposal (proposer service, holds no treasury key).** Global queue: **at most one open schedule** for the treasury. Proposer reads a fresh SaucerSwap quote, computes `minOut` (slippage ≤ 2 %), deadline, gas; creates `ScheduleCreate` with inner `ContractExecute` on V1 router: payer = treasury, payable amount = N HBAR, `expirationTime` = now + 10 min, `adminKey` = proposer key, memo = `pitchId`. Publishes a signed envelope `{v, pitchId, scheduleId, bodyHash, requestSeq}` to topic `proposals` (submit key = proposer). The visitor's own requests-topic message is the evidence, so the proposer cannot alter the thesis.
+3. **Proposal (proposer service, holds no treasury key).** Global queue: **at most one open schedule** for the treasury. Proposer reads a fresh SaucerSwap quote, computes `minOut` (slippage ≤ 2%), deadline, gas; creates `ScheduleCreate` with inner `ContractExecute` on V1 router: payer = treasury, payable amount = N HBAR, `expirationTime` = now + 10 min, `adminKey` = proposer key, memo = `pitchId`. Publishes a signed envelope `{v, pitchId, scheduleId, bodyHash, requestSeq}` to topic `proposals` (submit key = proposer). The visitor's own requests-topic message is the evidence, so the proposer cannot alter the thesis.
 4. **Deliberation (each agent worker independently).**
    1. Fetch the schedule body from the mirror node and **decode it**; verify: payer = treasury, contract = V1 router, selector = `swapExactETHForTokens`, path = [WHBAR, USDC|SAUCE], recipient = treasury (long-zero address), payable amount = N, `minOut` ≥ own recomputed minimum, deadline within window, gas ≤ cap, memo = `pitchId`, `bodyHash` matches. Any mismatch -> `no`.
    2. Run the policy (section 5). Any veto -> `no`.
@@ -54,12 +54,12 @@ Why the peg guard is not decorative: the treasury's DeFi action moves HBAR into 
 
 1. Action in whitelist (V1 router, selector, path, recipient = treasury).
 2. Amount ≤ per-pitch cap; spent-today + amount ≤ daily cap, computed from the treasury's executed swaps on the mirror node (single open schedule makes this race-free).
-3. `minOut` from a quote ≤ 60 s old with slippage ≤ 2 %.
-4. **USDC peg guard (Uniswap):** for USDC output, |USDC/USDT - 1| ≤ 0.5 % on the Uniswap v3 Ethereum pool (spot via QuoterV2 and 30-min TWAP via `observe`); unreadable -> `no`.
+3. `minOut` from a quote ≤ 60 s old with slippage ≤ 2%.
+4. **USDC peg guard (Uniswap):** for USDC output, |USDC/USDT - 1| ≤ 0.5% on the Uniswap v3 Ethereum pool (spot via QuoterV2 and 30-min TWAP via `observe`); unreadable -> `no`.
 5. LLM output must parse as the schema; otherwise `no`.
 6. LLM calls are bounded: `max_tokens` ≥ 8K for reasoning models (the fal OpenRouter gateway returns HTTP 200 with empty text when the budget is too small - that would make every vote a silent `no`), a per-call timeout, and a daily cap on paid calls per visitor and in total. Models and gateway come from worker config, never from code.
 
-One invariant = one test. E2E tests: (a) valid pitch -> executed; (b) injection pitch where all three LLM stubs say `yes` but the body is tampered -> nobody signs; (c) peg snapshot off by 1 % -> nobody signs a USDC swap.
+One invariant = one test. E2E tests: (a) valid pitch -> executed; (b) injection pitch where all three LLM stubs say `yes` but the body is tampered -> nobody signs; (c) peg snapshot off by 1% -> nobody signs a USDC swap.
 
 ## 6. Agents' minds
 
@@ -114,7 +114,7 @@ scripts/setup            agent fee accounts, topics, ENS names and roles + negat
 - **S2:** scheduled swap 2 HBAR -> 5.036768 USDC executed (inner CONTRACTCALL SUCCESS, gas 143.7k of 400k). Path must use the WHBAR **token** `0.0.15058`; the router's `WHBAR()` contract `0.0.15057` reverts with `INVALID_PATH`. Schedule payer and memo come from the mirror schedule record, not from the body. The treasury's gas fee scales with the gas **limit** -> signers enforce a gas cap (300k). Swap ScheduleCreate costs ~1.9 HBAR (proposer budget).
 - **S3:** hollow-account onboarding works; real sponsor cost ~1.46 HBAR per visitor (0.5 sent + ~0.96 auto-create), not ~1. Mirror id lookup lags ~2 s (retry loop). Completion by the visitor's first HCS message is free.
 - **S4:** `threekeys.eth` registered (Sepolia ENSv2, until 2027-02-01). Subnames need the parent's UserRegistry as `subregistry`; `claude.threekeys.eth` has its own resolver; agent role scoped to `last-verdict` works, `agent-context` by the agent reverts on-chain (`EACUnauthorizedAccountRoles`).
-- **S5:** USDC/USDT 0.01 % pool `0x3416cF6C708Da44DB2624D63ea0AAef7113527C6` (deepest); spot 1.000935, TWAP 1.000900; whole read = one viem multicall, 0.6-0.9 s; backup RPC `eth.drpc.org`.
+- **S5:** USDC/USDT 0.01% pool `0x3416cF6C708Da44DB2624D63ea0AAef7113527C6` (deepest); spot 1.000935, TWAP 1.000900; whole read = one viem multicall, 0.6-0.9 s; backup RPC `eth.drpc.org`.
 
 ## 10. Plan by day (owner ~10-12 h total)
 
@@ -132,12 +132,12 @@ scripts/setup            agent fee accounts, topics, ENS names and roles + negat
 - 0:00-0:10 the one line on screen.
 - 0:10-0:30 a pitch on the live site -> three verdict cards -> 2/2 -> HashScan shows the executed swap and the balance change.
 - 0:30-0:55 jailbreak pitch: one agent says yes, two say no -> schedule deleted in seconds, treasury untouched.
-- 0:55-1:40 how: threshold key, schedule, HCS verdicts; workers refuse to start when ENS and the Hedera key disagree; agent writes its own ENS record; live peg panel from Uniswap + the labelled test where a 1 % depeg blocks all signers.
+- 0:55-1:40 how: threshold key, schedule, HCS verdicts; workers refuse to start when ENS and the Hedera key disagree; agent writes its own ENS record; live peg panel from Uniswap + the labelled test where a 1% depeg blocks all signers.
 - 1:40-2:20 numbers: outside accounts, pitches, txs (mirror node); limits and what's next.
 
 ## 12. Repo deliverables
 
-`README.md` (top line; how agents decide; threat model in 5 lines; Hedera services table with IDs; ENS names; Uniswap contracts and file:line; every claim -> tx link or test), `specs/`, `prompts/`, `AI-USAGE.md`, `BUILD-PROVENANCE.md`, `FEEDBACK.md` (+ form developers.uniswap.org/hackathon-feedback), `LEAN-CANVAS.md`, `.env.example`. Small meaningful commits from the first hour.
+`README.md` (top line; how agents decide; threat model in 5 lines; Hedera services table with IDs; ENS names; Uniswap contracts and file:line; every claim -> tx link or test), `specs/`, `prompts/`, `AI-USAGE.md`, `BUILD-PROVENANCE.md`, `FEEDBACK.md` (+ form developers.uniswap.org/hackathon-feedback), `.env.example`. Small meaningful commits from the first hour. A `LEAN-CANVAS.md` was planned and dropped on 05.12: the submission form does not ask for it.
 
 ## 13. Risks
 
