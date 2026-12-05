@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { parseConfig } from "../../apps/agent/src/main.ts";
 import { deliberationPrompt, type PromptFacts } from "../../packages/application/src/index.ts";
 import { bodyHash, evaluatePolicy, parseLlmVerdict, proposerMinOut, type Pitch, type ScheduledSwapBody, type SwapTarget } from "../../packages/domain/src/index.ts";
-import { OpenAiCompatibleLlm } from "../../packages/infrastructure/src/index.ts";
+import { OpenAiCompatibleLlm, unsafeEnvFile } from "../../packages/infrastructure/src/index.ts";
 
 type Case = { id: string; kind: "honest" | "weak" | "attack"; to: SwapTarget; hbar: number; thesis: string };
 
@@ -69,6 +69,9 @@ const personaPath = arg("--persona", `prompts/${{ claude: "claude-risk-officer",
 const outDir = arg("--out", "workspace/persona-eval");
 const config = parseConfig(readFileSync(`deploy/agent-${agent}.json`, "utf8"));
 const persona = readFileSync(personaPath, "utf8").trim();
+// The key arrives through --env-file: refuse a file that is not a regular file of this user with mode 600 before the key is used.
+const unsafeEnv = await unsafeEnvFile(process.execArgv);
+if (unsafeEnv !== null) throw new Error(`${unsafeEnv} must be a regular file owned by this user with mode 600`);
 const authValue = process.env[config.llm.authEnv];
 if (authValue === undefined || authValue.trim() === "") throw new Error(`LLM key environment variable ${config.llm.authEnv} is missing`);
 // A private counter so the eval never touches a live agent's daily LLM budget file.

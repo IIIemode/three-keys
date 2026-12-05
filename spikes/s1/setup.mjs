@@ -12,7 +12,7 @@ const { client: c, op } = client();
 const evmOk = op.key.publicKey.toEvmAddress().toLowerCase() === (process.env.HEDERA_EVM_ADDRESS || "").toLowerCase().replace(/^0x/, "");
 console.log("operator", op.id.toString(), "evm address matches env:", evmOk);
 
-const keys = agentKeys();
+const keys = await agentKeys();
 const pubs = Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, v.publicKey.toStringRaw()]));
 console.log("agent public keys (compressed secp256k1):", pubs);
 

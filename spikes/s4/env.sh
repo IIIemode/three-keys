@@ -7,8 +7,16 @@ USDC=0x240b0316df57887dbbe58b586508b19e633a14aa
 FACTORY=0xda70306c98e97ece36f997a21368e53298572991
 RESIMPL=0x115eb53f0c60696633855f90b138178fb40b2b2c
 UR=0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe
-sendo() { cast send --account ethglobal-test --password-file "$HOME/.config/ethglobal/keystore.pass" "$@"; }
-senda() { cast send --account ethglobal-agent --password-file "$HOME/.config/ethglobal/keystore.pass" "$@"; }
+PASS_FILE="$HOME/.config/ethglobal/keystore.pass"
+# Checked on every send, as in scripts/setup/ens.sh: a regular file of this user with mode 600.
+# `ls -ln` reads the same on macOS and Linux: type and mode bits first, numeric owner third.
+pass_safe() { local mode= uid=
+  [ -f "$PASS_FILE" ] && read -r mode _ uid _ < <(ls -ln "$PASS_FILE")
+  if [ "${mode:0:1}" != "-" ] || [ "${mode:4:6}" != "------" ] || [ "$uid" != "$(id -u)" ]; then
+    echo "STOP: $PASS_FILE must be a regular file owned by this user with mode 600" >&2; return 1
+  fi; }
+sendo() { pass_safe || return 1; cast send --account ethglobal-test --password-file "$PASS_FILE" "$@"; }
+senda() { pass_safe || return 1; cast send --account ethglobal-agent --password-file "$PASS_FILE" "$@"; }
 dns() { python3 -c "import sys;n=sys.argv[1].split('.');print('0x'+''.join(format(len(p),'02x')+p.encode().hex() for p in n)+'00')" "$1"; }
 LABEL=threekeys
 PARENT=threekeys.eth

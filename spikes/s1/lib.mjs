@@ -6,12 +6,18 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, PrivateKey, AccountId } from "@hiero-ledger/sdk";
+import { keyFileIsSafe, unsafeEnvFile } from "../../packages/infrastructure/src/store/keyFile.ts";
 
 export const MIRROR = "https://testnet.mirrornode.hedera.com";
 export const HASHSCAN = "https://hashscan.io/testnet";
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const STATE_FILE = join(HERE, "state.json");
 const KEY_DIR = join(homedir(), ".config", "three-keys", "keys");
+const UNSAFE = "must be a regular file owned by this user with mode 600";
+
+// The operator key arrives through --env-file: refuse to load at all when that file is not a regular file of this user with mode 600.
+const unsafeEnv = await unsafeEnvFile(process.execArgv);
+if (unsafeEnv !== null) throw new Error(`${unsafeEnv} ${UNSAFE}`);
 
 export function parsePrivateKey(raw) {
   const s = raw.trim().replace(/^0x/i, "");
@@ -35,7 +41,7 @@ export function client() {
 }
 
 /** Load or generate agent keys A, B, C (ECDSA secp256k1). Prints nothing secret. */
-export function agentKeys() {
+export async function agentKeys() {
   // Spikes sign with real agent keys and bypass the production policy by design: never load them unarmed.
   if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spikes sign with agent keys and bypass policy: set SPIKE_ARM_SIGNING=1 to run");
   if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
@@ -44,6 +50,7 @@ export function agentKeys() {
     const file = join(KEY_DIR, `agent-${name}.key`);
     let key;
     if (existsSync(file)) {
+      if (!(await keyFileIsSafe(file))) throw new Error(`agent-${name}.key ${UNSAFE}`);
       key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim().replace(/^0x/i, ""));
     } else {
       key = PrivateKey.generateECDSA();

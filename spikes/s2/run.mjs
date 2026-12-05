@@ -27,7 +27,7 @@ if (!(amountTinybarArg > 0n && amountTinybarArg <= 500_000_000n)) throw new Erro
 const amountHbar = amountArg;
 
 const { client: c, op } = client();
-const keys = agentKeys();
+const keys = await agentKeys();
 const T = loadState().treasury;
 const tag = Date.now().toString(36);
 const log = { treasury: T, amountHbar };

@@ -8,7 +8,7 @@ import { writeFileSync } from "node:fs";
 import { client, agentKeys, loadState, saveState, mirror, mirrorTxId, sleep, bigintJson } from "./lib.mjs";
 
 const { client: c, op } = client();
-const keys = agentKeys();
+const keys = await agentKeys();
 const T = loadState().treasury;
 const N3 = AccountId.fromString("0.0.3");
 const N4 = AccountId.fromString("0.0.4");

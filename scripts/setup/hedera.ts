@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { keyFileIsSafe } from "../../packages/infrastructure/src/store/keyFile.ts";
+import { keyFileIsSafe, unsafeEnvFile } from "../../packages/infrastructure/src/store/keyFile.ts";
 import { webSponsorKeyPlan } from "./webSponsorKey.ts";
 import { DEPLOY_FILE, decodeMirrorKey, loadDeploy, mirror, mirrorTxId, pollMirror, S1_STATE_FILE, saveDeploy, sdk, sleep, type Json } from "./lib.ts";
 
@@ -57,6 +57,9 @@ async function balanceTinybar(account: string): Promise<bigint> {
 // The operator key comes from the documented env file; it must be a regular file of this user, unreadable to others.
 const OPERATOR_ENV_FILE = join(homedir(), ".config", "ethglobal", "hedera.env");
 if (!(await keyFileIsSafe(OPERATOR_ENV_FILE))) fail(`${OPERATOR_ENV_FILE} must be a regular file owned by this user with mode 600`);
+// The key may come from any --env-file: check the files node actually loaded too.
+const unsafeEnv = await unsafeEnvFile(process.execArgv);
+if (unsafeEnv !== null) fail(`${unsafeEnv} must be a regular file owned by this user with mode 600`);
 if (process.env.HEDERA_OPERATOR_ID !== OPERATOR) fail(`HEDERA_OPERATOR_ID must be ${OPERATOR}`);
 if (!process.env.HEDERA_OPERATOR_KEY) fail("HEDERA_OPERATOR_KEY is not set (use node --env-file)");
 const operatorKey = parseOperatorKey(process.env.HEDERA_OPERATOR_KEY);

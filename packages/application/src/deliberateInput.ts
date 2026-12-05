@@ -34,6 +34,8 @@ function requestPitch(message: TopicMessage, pitchId: string): { pitch: Pitch; v
 
 /** Builds trusted deliberation input only from the visitor-paid requests topic evidence. */
 export async function buildDeliberateInput(envelopeMessage: TopicMessage, mirror: Pick<MirrorPort, "topicMessage">, requestsTopicId: string): Promise<DeliberateInputBuild> {
+  // A proposal envelope is one HCS message; a first chunk that happens to parse alone is not the envelope.
+  if (envelopeMessage.chunkTotal !== 1) return { skip: "chunked envelope" };
   const envelope = proposalFromMessage(envelopeMessage.messageBase64);
   if (envelope === null) return { skip: "invalid envelope" };
   const request = await mirror.topicMessage(requestsTopicId, envelope.requestSeq);
