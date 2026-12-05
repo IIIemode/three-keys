@@ -26,8 +26,9 @@ function syncForm(): void {
   const gate = roomGate(state.committee, state.room, nowMs());
   shell.gate.hidden = gate === null; shell.gate.textContent = gate ?? "";
   const max = state.room?.limits.maxProposalsPerPayerPerDay;
-  const allowance = state.visitor === null || state.room === null || max === undefined ? null : payerAllowance(state.room.pitches, state.visitor.accountId, nowMs(), max);
-  const text = allowance === null ? null : pitchesLeftText(allowance, max!);
+  const now = nowMs();
+  const allowance = state.visitor === null || state.room === null || max === undefined ? null : payerAllowance(state.room.pitches, state.visitor.accountId, now, max);
+  const text = allowance === null ? null : pitchesLeftText(allowance, max!, now);
   draw("left", { text }, () => renderPitchesLeft(shell, text, allowance?.left === 0));
   shell.send.disabled = state.submitting || state.visitor === null || gate !== null || allowance?.left === 0;
   shell.send.textContent = state.submitting ? "Sending…" : "Submit signed pitch";

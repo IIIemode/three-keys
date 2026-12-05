@@ -6,6 +6,10 @@ import { chipLabel, exampleForForm, pitchAttemptFor, committeeRole, feedLayout, 
 
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
+// Local-time moments around NOW, so the date checks hold in any time zone the tests run in.
+const SAME_DAY = new Date(new Date(NOW).getFullYear(), new Date(NOW).getMonth(), new Date(NOW).getDate(), 23, 0).getTime();
+const NEXT_DAY = new Date(new Date(NOW).getFullYear(), new Date(NOW).getMonth(), new Date(NOW).getDate() + 1, 1, 0).getTime();
+const NEXT_DAY_DATE = new Date(NEXT_DAY).toLocaleDateString([], { month: "short", day: "numeric" });
 const room = (over: Partial<RoomSnapshot> = {}): RoomSnapshot => ({ asOf: NOW, open: null, pitches: [], requests: 0, uniquePayers: 0, schedules: 0, executed: 0, rejected: 0, limits, ...over });
 const committee = (over: Partial<CommitteeView> = {}): CommitteeView => ({ ready: true, reason: "ready", asOf: 1, treasury: null, peg: null, stress: null, limits, pitchRange: { minTinybar: "100000000", maxTinybar: "200000000" }, accountLimits: { perDay: 30, perHour: 6, perAddressPerDay: 3 }, ...over });
 
@@ -180,8 +184,12 @@ describe("pitches left for an account", () => {
     expect(allowance).toEqual({ used: 3, left: 0, nextAtMs: NOW - 20 * HOUR + 24 * HOUR });
   });
   it("words the line with the count, and with the opening time when none is left", () => {
-    expect(pitchesLeftText({ used: 1, left: 2, nextAtMs: null }, 3)).toBe("Pitches left today for this account: 2 of 3");
-    expect(pitchesLeftText({ used: 3, left: 0, nextAtMs: NOW }, 3)).toMatch(/^No pitches left for this account today\. The next one opens at .+\.$/);
+    expect(pitchesLeftText({ used: 1, left: 2, nextAtMs: null }, 3, NOW)).toBe("Pitches left today for this account: 2 of 3");
+    expect(pitchesLeftText({ used: 3, left: 0, nextAtMs: NOW }, 3, NOW)).toMatch(/^No pitches left for this account today\. The next one opens at .+\.$/);
+  });
+  it("dates the opening time when it falls on another calendar day, and gives only the time on the same day", () => {
+    expect(pitchesLeftText({ used: 3, left: 0, nextAtMs: SAME_DAY }, 3, NOW)).toMatch(/opens at \d{1,2}:\d{2}( [AP]M)?\.$/);
+    expect(pitchesLeftText({ used: 3, left: 0, nextAtMs: NEXT_DAY }, 3, NOW)).toContain(`opens at ${NEXT_DAY_DATE} `);
   });
 });
 
@@ -201,6 +209,14 @@ describe("skipDetail", () => {
     expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW + HOUR } }) }))).toMatch(/^Skipped\. Likely reason: the room's schedule limit was used up\. Try again after .+ \(see Room limits\)\.$/);
     expect(skipDetail(skipped("schedule budget"), context())).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
     expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NOW - 1 } }) }))).toBe("Skipped. Likely reason: the room's schedule limit was used up.");
+  });
+  it("dates a payer's or the room's next opening that falls on another calendar day", () => {
+    // Late evening: the payer's oldest pitch turns 24 h old tomorrow.
+    const late = new Date(new Date(NOW).getFullYear(), new Date(NOW).getMonth(), new Date(NOW).getDate(), 22, 0).getTime();
+    const pitches = [1, 2, 3].map((n) => pitch({ pitchId: `pitch-ccccccc${n}`, createdAtSec: (late - n * HOUR) / 1000 }));
+    const tomorrow = new Date(late - HOUR + 24 * HOUR).toLocaleDateString([], { month: "short", day: "numeric" });
+    expect(skipDetail(skipped("payer budget"), context({ room: room({ pitches }), nowMs: late }))).toContain(`opens at ${tomorrow} `);
+    expect(skipDetail(skipped("schedule budget"), context({ room: room({ limits: { ...limits, nextSlotAtMs: NEXT_DAY } }) }))).toContain(`Try again after ${NEXT_DAY_DATE} `);
   });
   it("names the allowed range for an amount below the minimum or above the cap", () => {
     for (const reason of ["below minimum", "per-pitch cap"] as const) expect(skipDetail(skipped(reason), context())).toBe("Skipped. Likely reason: the amount is outside 1-2 HBAR.");
