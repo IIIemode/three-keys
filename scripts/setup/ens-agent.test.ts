@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { committeeRole } from "../../apps/web/src/client/logic.js";
 
 const SCRIPT = fileURLToPath(new URL("./ens-agent.ts", import.meta.url));
 const KEY = `0x${"11".repeat(32)}\n`;
@@ -18,6 +19,14 @@ function homeWith(tweak: (keysDir: string) => void): string {
   for (const slot of ["a", "b", "c"]) writeFileSync(join(keysDir, `agent-${slot}-sepolia.key`), KEY, { mode: 0o600 });
   tweak(keysDir);
   return home;
+}
+
+function cli(args: string[], home = process.env.HOME ?? ""): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    execFile(process.execPath, [SCRIPT, ...args], { env: { ...process.env, HOME: home }, timeout: 25_000 }, (error, stdout, stderr) => {
+      resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, stdout, stderr });
+    });
+  });
 }
 
 function keygen(home: string): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -52,5 +61,23 @@ describe("ens-agent setup key loading", () => {
     const result = await keygen(homeWith(() => {}));
     expect(result.code).toBe(0);
     expect(Object.keys(JSON.parse(result.stdout))).toEqual(["claude", "gpt", "gemini"]);
+  });
+});
+
+describe("ens-agent role (alias and description of the ENS profile)", () => {
+  const prompts = fileURLToPath(new URL("../../prompts/", import.meta.url));
+  it.each(readdirSync(prompts).filter((file) => file.endsWith(".md")))("names the same role as the pitch room for %s", async (file) => {
+    const result = await cli(["role", join(prompts, file)]);
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe(committeeRole(readFileSync(join(prompts, file), "utf8"))!.toLowerCase());
+  });
+
+  it("fails on a persona without a committee role instead of writing an empty one", async () => {
+    const home = homeWith(() => {});
+    const file = join(home, "persona.md");
+    writeFileSync(file, "Preserve capital. You are the committee's risk officer.\n");
+    const result = await cli(["role", file]);
+    expect(result.code).not.toBe(0);
+    expect(result.stdout).toBe("");
   });
 });

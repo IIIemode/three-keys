@@ -26,3 +26,19 @@ describe("README live demo section", () => {
     expect(readme).toContain("an address the operator lists in a server-side exemption file kept outside the repository");
   });
 });
+
+describe("README evidence links into scripts/setup/ens.sh", () => {
+  const lines = read("scripts/setup/ens.sh").split("\n");
+  const readme = read("README.md");
+  it("the profile records link spans the agent records call, from ensure_records to addr(60)", () => {
+    const match = /ens\.sh#L(\d+)-L(\d+)`\]\(scripts\/setup\/ens\.sh#L\1-L\2\)/.exec(readme);
+    expect(match).not.toBeNull();
+    expect(lines[Number(match![1]) - 1]).toContain('ensure_records "$(agent_name "$l")"');
+    expect(lines[Number(match![2]) - 1]).toContain('"addr(60)" "$(agent_addr "$l")"');
+  });
+  it("the last-verdict link opens the roles step", () => {
+    const match = /ens\.sh#L(\d+)`\]\(scripts\/setup\/ens\.sh#L\1\)/.exec(readme);
+    expect(match).not.toBeNull();
+    expect(lines[Number(match![1]) - 1]).toContain("# --- 4. roles: each agent gets `last-verdict`");
+  });
+});

@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { buildPitch as buildDomainPitch, canonicalVerdictPayload, parseVerdictEnvelope } from "@three-keys/domain";
-import { createTestnetProposerClient, HederaVerdictVerifier, MirrorClient } from "@three-keys/infrastructure";
+import { createTestnetProposerClient, HederaVerdictVerifier, keyFileIsSafe, MirrorClient } from "@three-keys/infrastructure";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/infrastructure/package.json"));
@@ -22,12 +22,15 @@ export function buildPitch(_name: string, target: "USDC" | "SAUCE", hbar: string
   return buildDomainPitch(target, hbar, thesis, `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
 }
 async function loadVisitor(name: string): Promise<{ accountId: string; key: import("@hiero-ledger/sdk").PrivateKey }> {
+  if (!(await keyFileIsSafe(visitorPath(name)))) throw new Error("visitor key file must be a regular file owned by this user with mode 600");
   const [accountId, text] = (await readFile(visitorPath(name), "utf8")).trim().split("\n");
   if (accountId === undefined || text === undefined || !/^0\.0\.\d+$/.test(accountId)) throw new Error("visitor key file is malformed");
   return { accountId, key: sdk.PrivateKey.fromStringECDSA(text) };
 }
 async function create(name: string): Promise<void> {
   const file = visitorPath(name); if (existsSync(file)) throw new Error("visitor key file already exists");
+  const operatorEnvFile = join(homedir(), ".config", "ethglobal", "hedera.env");
+  if (!(await keyFileIsSafe(operatorEnvFile))) throw new Error("operator env file must be a regular file owned by this user with mode 600");
   const operatorId = process.env.HEDERA_ACCOUNT_ID; const operatorKey = process.env.HEDERA_PRIVATE_KEY;
   if (operatorId === undefined || operatorKey === undefined) throw new Error("Hedera operator environment is missing");
   await mkdir(visitorDir, { recursive: true, mode: 0o700 });

@@ -8,6 +8,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { keyFileIsSafe } from "../../packages/infrastructure/src/store/keyFile.ts";
+import { webSponsorKeyPlan } from "./webSponsorKey.ts";
 import { DEPLOY_FILE, decodeMirrorKey, loadDeploy, mirror, mirrorTxId, pollMirror, S1_STATE_FILE, saveDeploy, sdk, sleep, type Json } from "./lib.ts";
 
 const { AccountCreateTransaction, AccountId, Client, Hbar, KeyList, PrivateKey, PublicKey, Status, TopicCreateTransaction, TransactionId, TransferTransaction } = sdk;
@@ -52,6 +54,9 @@ async function balanceTinybar(account: string): Promise<bigint> {
 
 // ---- step 0: preconditions -------------------------------------------------------------------------------
 
+// The operator key comes from the documented env file; it must be a regular file of this user, unreadable to others.
+const OPERATOR_ENV_FILE = join(homedir(), ".config", "ethglobal", "hedera.env");
+if (!(await keyFileIsSafe(OPERATOR_ENV_FILE))) fail(`${OPERATOR_ENV_FILE} must be a regular file owned by this user with mode 600`);
 if (process.env.HEDERA_OPERATOR_ID !== OPERATOR) fail(`HEDERA_OPERATOR_ID must be ${OPERATOR}`);
 if (!process.env.HEDERA_OPERATOR_KEY) fail("HEDERA_OPERATOR_KEY is not set (use node --env-file)");
 const operatorKey = parseOperatorKey(process.env.HEDERA_OPERATOR_KEY);
@@ -188,14 +193,20 @@ if (command === "web-sponsor") {
   if (typeof state.webSponsor === "string") console.log(`ok (exists)  web sponsor = ${state.webSponsor}`);
   else {
     const keyPath = join(homedir(), ".config", "three-keys", "keys", "web-sponsor.key");
-    const pendingOnly = existsSync(keyPath);
-    if (pendingOnly && !state.pending["web-sponsor"]) fail(`web sponsor key exists at ${keyPath} but deploy state is missing`);
-    if (!pendingOnly) mkdirSync(join(homedir(), ".config", "three-keys", "keys"), { recursive: true, mode: 0o700 });
-    const webSponsorKey = pendingOnly ? undefined : PrivateKey.generateECDSA();
-    if (webSponsorKey !== undefined) writeFileSync(keyPath, `${webSponsorKey.toStringRaw()}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    const plan = webSponsorKeyPlan(existsSync(keyPath), Boolean(state.pending["web-sponsor"]));
+    if (plan === "stop") fail(`a web sponsor creation is pending but its key file ${keyPath} is missing`);
+    let webSponsorKey: ReturnType<typeof PrivateKey.generateECDSA>;
+    if (plan === "generate") {
+      mkdirSync(join(homedir(), ".config", "three-keys", "keys"), { recursive: true, mode: 0o700 });
+      webSponsorKey = PrivateKey.generateECDSA();
+      writeFileSync(keyPath, `${webSponsorKey.toStringRaw()}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
+    } else {
+      if (!(await keyFileIsSafe(keyPath))) fail(`${keyPath} must be a regular file owned by this user with mode 600`);
+      webSponsorKey = PrivateKey.fromStringECDSA(readFileSync(keyPath, "utf8").trim());
+    }
     await ensure({
       item: "web-sponsor", txName: "CRYPTOCREATEACCOUNT",
-      build: (txId) => { if (webSponsorKey === undefined) fail("web sponsor pending transaction was not found on the mirror"); return new AccountCreateTransaction().setTransactionId(txId).setKeyWithoutAlias(webSponsorKey.publicKey).setInitialBalance(new Hbar(optionNumber("--hbar", 300))).setAccountMemo("three-keys web sponsor"); },
+      build: (txId) => new AccountCreateTransaction().setTransactionId(txId).setKeyWithoutAlias(webSponsorKey.publicKey).setInitialBalance(new Hbar(optionNumber("--hbar", 300))).setAccountMemo("three-keys web sponsor"),
       read: (receipt) => receipt.accountId.toString(),
       record: (entityId, txId) => { state.webSponsor = entityId; state.hederaTxs["web-sponsor"] = txId; },
       done: () => typeof state.webSponsor === "string",

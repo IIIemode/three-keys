@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import { buildPitch } from "@three-keys/domain";
-import { isFinal, newPoll, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, roomGate, thesisExample, exampleForForm, type AppliedExample, type FeedFilter, type PollState, type SubmittedPitch } from "./client/logic.js";
+import { isFinal, newPoll, pitchAttemptFor, type PitchAttempt, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, roomGate, thesisExample, exampleForForm, type AppliedExample, type FeedFilter, type PollState, type SubmittedPitch } from "./client/logic.js";
 import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderPitchesLeft, renderStale, tickCountdowns, tickRelative } from "./client/render.js";
 import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
 import { keepGlued } from "./client/typography.js";
@@ -9,8 +9,8 @@ import type { CommitteeView, StatsView } from "./views.js";
 const shell = buildShell(document.querySelector<HTMLElement>("#app")!);
 keepGlued(shell.root);
 /** `pitchAnswered`: the server has answered (found or 404) for the current `pitchId` at least once. */
-const state: { committee: CommitteeView | null; room: RoomSnapshot | null; stats: StatsView | null; visitor: Visitor | null; pitchId: string | null; pitch: RoomPitch | null; pitchAnswered: boolean; submitting: boolean; offsetMs: number; submitted: SubmittedPitch | null } = {
-  committee: null, room: null, stats: null, visitor: loadVisitor(), pitchId: new URL(location.href).searchParams.get("pitch"), pitch: null, pitchAnswered: false, submitting: false, offsetMs: 0, submitted: null,
+const state: { committee: CommitteeView | null; room: RoomSnapshot | null; stats: StatsView | null; visitor: Visitor | null; pitchId: string | null; pitch: RoomPitch | null; pitchAnswered: boolean; submitting: boolean; offsetMs: number; submitted: SubmittedPitch | null; attempt: PitchAttempt | null } = {
+  committee: null, room: null, stats: null, visitor: loadVisitor(), pitchId: new URL(location.href).searchParams.get("pitch"), pitch: null, pitchAnswered: false, submitting: false, offsetMs: 0, submitted: null, attempt: null,
 };
 const nowMs = (): number => Date.now() + state.offsetMs;
 /** The pitch list's filter and visible row count live here, not in the DOM, so a poll redraw keeps them. */
@@ -107,11 +107,12 @@ shell.form.addEventListener("submit", async (event) => {
   if (visitor === null || topic === undefined || state.submitting || roomGate(state.committee, state.room, nowMs()) !== null) return;
   state.submitting = true; syncForm(); say("Signing in your browser and relaying…");
   try {
-    const pitch = buildPitch(shell.target.value as "USDC" | "SAUCE", shell.amount.value, shell.thesis.value, `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
+    state.attempt = pitchAttemptFor(state.attempt, JSON.stringify([shell.target.value, shell.amount.value, shell.thesis.value]), () => `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
+    const pitch = buildPitch(shell.target.value as "USDC" | "SAUCE", shell.amount.value, shell.thesis.value, state.attempt.pitchId);
     const range = state.committee!.pitchRange; const amount = BigInt(pitch.action.amountTinybar);
     if (amount < BigInt(range.minTinybar) || amount > BigInt(range.maxTinybar)) throw new Error(`Amount must be between ${Number(range.minTinybar) / 1e8} and ${Number(range.maxTinybar) / 1e8} HBAR.`);
     const result = await signAndRelay(visitor, topic, JSON.stringify(pitch));
-    state.submitted = { pitchId: pitch.pitchId, sequence: result.sequence, at: Date.now() }; shell.thesis.value = ""; syncCount();
+    state.attempt = null; state.submitted = { pitchId: pitch.pitchId, sequence: result.sequence, at: Date.now() }; shell.thesis.value = ""; syncCount();
     say(`Submitted as HCS sequence ${result.sequence}. The proposer opens a schedule within seconds.`, "ok"); openPitch(pitch.pitchId);
   } catch (cause) { say(cause instanceof Error ? cause.message : "Submission failed", "error"); }
   finally { state.submitting = false; syncForm(); }

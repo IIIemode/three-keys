@@ -8,6 +8,15 @@
 # Needs: foundry (cast), jq, python3, node >= 24.
 set -euo pipefail
 
+# The keystore password file must be a regular file of this user, unreadable to others, before anything else runs.
+PASS_FILE="$HOME/.config/ethglobal/keystore.pass"
+# `ls -ln` reads the same on macOS and Linux: type and mode bits first, numeric owner third.
+pass_mode= pass_uid=
+[ -f "$PASS_FILE" ] && read -r pass_mode _ pass_uid _ < <(ls -ln "$PASS_FILE")
+if [ "${pass_mode:0:1}" != "-" ] || [ "${pass_mode:4:6}" != "------" ] || [ "$pass_uid" != "$(id -u)" ]; then
+  echo "STOP: $PASS_FILE must be a regular file owned by this user with mode 600" >&2; exit 1
+fi
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 DEPLOY="$ROOT/deploy/testnet.json"
@@ -52,10 +61,10 @@ agent_prompt() { case "$1" in claude) echo claude-risk-officer;; gpt) echo gpt-g
 read_text() { node "$HERE/ens-agent.ts" text "$1" "$2"; }
 read_addr() { node "$HERE/ens-agent.ts" addr "$1"; }
 # ENS profile of an agent (ENSIP-18 alias and description, ENSIP-12 avatar as a data: URI of a committed SVG).
-agent_role() { case "$1" in claude) echo "risk officer";; gpt) echo "growth investor";; gemini) echo "contrarian quant";; esac; }
+agent_role() { node "$HERE/ens-agent.ts" role "$ROOT/prompts/$(agent_prompt "$1").md"; }
 agent_alias() { case "$1" in claude) echo "Claude";; gpt) echo "GPT";; gemini) echo "Gemini";; esac; }
-agent_description() {
-  echo "$(agent_alias "$1"), the $(agent_role "$1"), holds one of the three keys of the Three Keys treasury on Hedera testnet. It signs a pitched HBAR swap only after the code checks pass and the pitch convinces it; two of three signatures execute the swap."
+agent_description() { # label role
+  echo "$(agent_alias "$1"), the $2, holds one of the three keys of the Three Keys treasury on Hedera testnet. It signs a pitched HBAR swap only after the code checks pass and the pitch convinces it; two of three signatures execute the swap."
 }
 agent_avatar() { echo "data:image/svg+xml;base64,$(base64 < "$HERE/avatars/$1.svg" | tr -d '\n')"; }
 
@@ -65,7 +74,7 @@ sendo() {
   local step=$1; shift
   local out attempt=1
   while :; do
-    if out=$(cast send --account ethglobal-test --password-file "$HOME/.config/ethglobal/keystore.pass" --json "$@" 2>&1); then break; fi
+    if out=$(cast send --account ethglobal-test --password-file "$PASS_FILE" --json "$@" 2>&1); then break; fi
     if [ "$attempt" -lt 6 ] && grep -qiE 'nonce too low|already known|replacement transaction underpriced' <<<"$out"; then
       attempt=$((attempt + 1)); echo "  (rpc lag, retry $attempt)"; sleep 8; continue
     fi
@@ -198,14 +207,15 @@ DEMO_URL=$([ -f "$WEB_CONFIG" ] && jq -r '.publicUrl // empty' "$WEB_CONFIG" || 
 if [ -n "$DEMO_URL" ]; then PARENT_RECORDS+=("agent-endpoint[web]" "$DEMO_URL"); fi
 ensure_records "$PARENT_NAME" "$PARENT_RESOLVER" "${PARENT_RECORDS[@]}"
 for l in $LABELS; do
+  role=$(agent_role "$l") # an assignment, so set -e stops on a persona without a committee role
   ensure_records "$(agent_name "$l")" "$(agent_resolver "$l")" \
     hedera-pubkey "$(jq -r ".agents.$l.hederaPubkey" "$DEPLOY" | tr '[:upper:]' '[:lower:]')" \
     hedera-account "$(jq -r ".agents.$l.feeAccount" "$DEPLOY")" \
     vendor "$(agent_vendor "$l")" \
     model "$(agent_model "$l")" \
     agent-context "$(cat "$ROOT/prompts/$(agent_prompt "$l").md")" \
-    alias "$(agent_alias "$l") ($(agent_role "$l"))" \
-    description "$(agent_description "$l")" \
+    alias "$(agent_alias "$l") ($role)" \
+    description "$(agent_description "$l" "$role")" \
     avatar "$(agent_avatar "$l")" \
     "addr(60)" "$(agent_addr "$l")"
 done

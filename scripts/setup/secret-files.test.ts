@@ -1,0 +1,137 @@
+import { execFile } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+// Owner-side scripts that read a secret must refuse a file that is not a regular file of this user with mode 600,
+// before the secret leaves the machine or is used. Each test runs the real script with a throwaway HOME.
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const homes: string[] = [];
+afterEach(() => { for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true }); });
+
+function tempHome(): string {
+  const home = mkdtempSync(join(tmpdir(), "tk-secrets-"));
+  homes.push(home);
+  return home;
+}
+
+function secret(path: string, text: string): void {
+  mkdirSync(join(path, ".."), { recursive: true, mode: 0o700 });
+  writeFileSync(path, text, { mode: 0o600 });
+}
+
+function run(file: string, args: string[], env: Record<string, string>): Promise<{ code: number; stdout: string; stderr: string }> {
+  return new Promise((resolve) => {
+    const child = execFile(file, args, { cwd: ROOT, env: { ...process.env, ...env }, timeout: 25_000 }, (error, stdout, stderr) => {
+      resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : 1, stdout, stderr });
+    });
+    child.stdin?.end();
+  });
+}
+
+// A HOME with every file push-keys.sh sends, and a fake `ssh` that records each call instead of connecting.
+function pushKeysHome(): { home: string; path: string; calls: string } {
+  const home = tempHome();
+  const keys = join(home, ".config", "three-keys", "keys");
+  for (const slot of ["a", "b", "c"]) { secret(join(keys, `agent-${slot}.key`), "k\n"); secret(join(keys, `agent-${slot}-sepolia.key`), "k\n"); }
+  secret(join(keys, "web-sponsor.key"), "k\n");
+  secret(join(home, ".config", "ethglobal", "hedera.env"), "HEDERA_ACCOUNT_ID=0.0.1\nHEDERA_PRIVATE_KEY=x\n");
+  const bin = join(home, "bin");
+  mkdirSync(bin);
+  const calls = join(home, "ssh-calls");
+  writeFileSync(join(bin, "ssh"), `#!/bin/sh\ncat > /dev/null\necho "$@" >> "${calls}"\n`, { mode: 0o755 });
+  return { home, path: `${bin}:${process.env.PATH ?? ""}`, calls };
+}
+
+describe("deploy/deve/push-keys.sh", () => {
+  it("sends nothing when an agent key is readable by others", async () => {
+    const { home, path, calls } = pushKeysHome();
+    chmodSync(join(home, ".config", "three-keys", "keys", "agent-b-sepolia.key"), 0o644);
+    const result = await run("bash", ["deploy/deve/push-keys.sh"], { HOME: home, PATH: path });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("agent-b-sepolia.key must be a regular file owned by this user with mode 600");
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  it("sends nothing when the proposer's hedera.env is readable by others", async () => {
+    const { home, path, calls } = pushKeysHome();
+    chmodSync(join(home, ".config", "ethglobal", "hedera.env"), 0o640);
+    const result = await run("bash", ["deploy/deve/push-keys.sh"], { HOME: home, PATH: path });
+    expect(result.code).not.toBe(0);
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  it("refuses a web sponsor key that is readable by others", async () => {
+    const { home, path, calls } = pushKeysHome();
+    chmodSync(join(home, ".config", "three-keys", "keys", "web-sponsor.key"), 0o604);
+    const result = await run("bash", ["deploy/deve/push-keys.sh", "web"], { HOME: home, PATH: path });
+    expect(result.code).not.toBe(0);
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  it("sends every file when all of them are safe", async () => {
+    const { home, path, calls } = pushKeysHome();
+    const result = await run("bash", ["deploy/deve/push-keys.sh"], { HOME: home, PATH: path });
+    expect(result.code).toBe(0);
+    expect(existsSync(calls)).toBe(true);
+  });
+});
+
+describe("scripts/setup/ens.sh", () => {
+  it("stops before any network call when the keystore password file is readable by others", async () => {
+    const home = tempHome();
+    const pass = join(home, ".config", "ethglobal", "keystore.pass");
+    secret(pass, "x\n");
+    chmodSync(pass, 0o644);
+    const result = await run("bash", ["scripts/setup/ens.sh"], { HOME: home });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("keystore.pass must be a regular file owned by this user with mode 600");
+    expect(result.stdout).not.toContain("owner Sepolia balance");
+  });
+});
+
+describe("scripts/visitor.ts", () => {
+  const visitor = (home: string) => run(process.execPath, ["--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", "scripts/visitor.ts", "pitch", "demo", "USDC", "1", "a short thesis"], { HOME: home });
+
+  it("refuses a visitor key file readable by others before reading it", async () => {
+    const home = tempHome();
+    const file = join(home, ".config", "three-keys", "visitors", "demo.key");
+    secret(file, "0.0.1\nnot-a-key\n");
+    chmodSync(file, 0o644);
+    const result = await visitor(home);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("visitor key file must be a regular file owned by this user with mode 600");
+  });
+
+  it("reads a safe visitor key file (a malformed one then fails on its content)", async () => {
+    const home = tempHome();
+    secret(join(home, ".config", "three-keys", "visitors", "demo.key"), "not-an-account\n");
+    const result = await visitor(home);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("visitor key file is malformed");
+  });
+});
+
+describe("operator env file (scripts/setup/hedera.ts, visitor new)", () => {
+  const unsafeEnvHome = (): string => {
+    const home = tempHome();
+    const env = join(home, ".config", "ethglobal", "hedera.env");
+    secret(env, "HEDERA_ACCOUNT_ID=0.0.1\nHEDERA_PRIVATE_KEY=x\n");
+    chmodSync(env, 0o644);
+    return home;
+  };
+
+  it("hedera.ts stops before any network call when hedera.env is readable by others", async () => {
+    const result = await run(process.execPath, ["scripts/setup/hedera.ts"], { HOME: unsafeEnvHome(), HEDERA_OPERATOR_ID: "0.0.1", HEDERA_OPERATOR_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr + result.stdout).toContain("hedera.env must be a regular file owned by this user with mode 600");
+  });
+
+  it("visitor new refuses to use an operator env file readable by others", async () => {
+    const result = await run(process.execPath, ["--experimental-transform-types", "--import", "./scripts/setup/ts-resolve.mjs", "scripts/visitor.ts", "new", "demo"], { HOME: unsafeEnvHome(), HEDERA_ACCOUNT_ID: "0.0.1", HEDERA_PRIVATE_KEY: "x" });
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("operator env file must be a regular file owned by this user with mode 600");
+  });
+});
