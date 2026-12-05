@@ -22,6 +22,12 @@ describe("buildDeliberateInput", () => {
     await expect(buildDeliberateInput(envelope, { topicMessage }, "0.0.1")).resolves.toEqual({ reject: "REQUEST", pitchId: "pitch-0001", scheduleId: "0.0.123", envelopeBodyHash: "a".repeat(64) });
   });
 
+  it("skips a chunked proposal envelope even when its first chunk parses alone", async () => {
+    let read = false;
+    await expect(buildDeliberateInput({ ...envelope, chunkTotal: 2 }, { topicMessage: async () => { read = true; return request(); } }, "0.0.1")).resolves.toEqual({ skip: "chunked envelope" });
+    expect(read).toBe(false);
+  });
+
   it("skips an invalid proposal envelope without inventing identifiers", async () => {
     await expect(buildDeliberateInput({ ...envelope, messageBase64: "not-json" }, { topicMessage: async () => null }, "0.0.1")).resolves.toEqual({ skip: "invalid envelope" });
   });
