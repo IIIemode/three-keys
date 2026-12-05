@@ -220,3 +220,34 @@ describe("scripts/eval/persona.ts", () => {
     expect(result.stderr).toContain("LLM key environment variable FAL_KEY is missing");
   });
 });
+
+describe("spikes/s4/env.sh (ENS spike sends)", () => {
+  // A fake `cast` in the spike's own PATH entry records each call instead of sending.
+  const s4 = (passMode: number): { home: string; calls: string } => {
+    const home = tempHome();
+    const pass = join(home, ".config", "ethglobal", "keystore.pass");
+    secret(pass, "x\n");
+    chmodSync(pass, passMode);
+    const bin = join(home, ".foundry", "bin");
+    mkdirSync(bin, { recursive: true });
+    const calls = join(home, "cast-calls");
+    writeFileSync(join(bin, "cast"), `#!/bin/sh\necho "$@" >> "${calls}"\n`, { mode: 0o755 });
+    return { home, calls };
+  };
+  const send = (home: string) => run("bash", ["-c", "source spikes/s4/env.sh && sendo 0x1 'f()' && senda 0x1 'f()'"], { HOME: home });
+
+  it("sends nothing when the keystore password file is readable by others", async () => {
+    const { home, calls } = s4(0o644);
+    const result = await send(home);
+    expect(result.code).not.toBe(0);
+    expect(result.stderr).toContain("keystore.pass must be a regular file owned by this user with mode 600");
+    expect(existsSync(calls)).toBe(false);
+  });
+
+  it("sends as owner and agent when the password file is safe", async () => {
+    const { home, calls } = s4(0o600);
+    const result = await send(home);
+    expect(result.code).toBe(0);
+    expect(existsSync(calls)).toBe(true);
+  });
+});
