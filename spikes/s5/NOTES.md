@@ -10,10 +10,10 @@ Status: **PASS** (2026-12-03). All numbers come from public RPCs without a key. 
 | USDT (6) | [0xdAC17F958D2ee523a2206206994597C13D831ec7](https://etherscan.io/address/0xdAC17F958D2ee523a2206206994597C13D831ec7) |
 | Factory v3 | [0x1F98431c8aD98523631AE4a59f267346ea31F984](https://etherscan.io/address/0x1F98431c8aD98523631AE4a59f267346ea31F984) |
 | QuoterV2 | [0x61fFE014bA17989E743c5F6cB21bF9697530B21e](https://etherscan.io/address/0x61fFE014bA17989E743c5F6cB21bF9697530B21e) |
-| USDC/USDT 0.01 % pool (chosen) | [0x3416cF6C708Da44DB2624D63ea0AAef7113527C6](https://etherscan.io/address/0x3416cF6C708Da44DB2624D63ea0AAef7113527C6) - 6.45 M USDC + 25.40 M USDT |
-| USDC/USDT 0.05 % pool | [0x7858E59e0C01EA06Df3aF3D20aC7B0003275D4Bf](https://etherscan.io/address/0x7858E59e0C01EA06Df3aF3D20aC7B0003275D4Bf) - 0.14 M USDC + 0.37 M USDT |
-| WETH/USDC 0.05 % pool | [0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640](https://etherscan.io/address/0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640) |
-| WBTC/WETH 0.05 % pool (deepest of 0.05 / 0.3 % by `liquidity()`) | [0x4585FE77225b41b697C938B018E2Ac67Ac5a20c0](https://etherscan.io/address/0x4585FE77225b41b697C938B018E2Ac67Ac5a20c0) |
+| USDC/USDT 0.01% pool (chosen) | [0x3416cF6C708Da44DB2624D63ea0AAef7113527C6](https://etherscan.io/address/0x3416cF6C708Da44DB2624D63ea0AAef7113527C6) - 6.45 M USDC + 25.40 M USDT |
+| USDC/USDT 0.05% pool | [0x7858E59e0C01EA06Df3aF3D20aC7B0003275D4Bf](https://etherscan.io/address/0x7858E59e0C01EA06Df3aF3D20aC7B0003275D4Bf) - 0.14 M USDC + 0.37 M USDT |
+| WETH/USDC 0.05% pool | [0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640](https://etherscan.io/address/0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640) |
+| WBTC/WETH 0.05% pool (deepest of 0.05 / 0.3% by `liquidity()`) | [0x4585FE77225b41b697C938B018E2Ac67Ac5a20c0](https://etherscan.io/address/0x4585FE77225b41b697C938B018E2Ac67Ac5a20c0) |
 
 Token order: USDC < USDT by address, so `token0 = USDC`, `token1 = USDT`; WETH/USDC pool `token0 = USDC`; WBTC/WETH pool `token0 = WBTC`.
 
@@ -21,10 +21,10 @@ Token order: USDC < USDT by address, so `token0 = USDC`, `token1 = USDT`; WETH/U
 
 - **Spot** (QuoterV2 `quoteExactInputSingle`, 1 000 USDC -> USDT, fee 100): out = 1 000.935208 USDT, price **1.000935**.
 - **TWAP** (`observe([1800, 0])`): mean tick = (cum[1] - cum[0]) / 1800 = **9** (rounded toward -inf as Uniswap's OracleLibrary does), price = 1.0001^9 * 10^(6-6) = **1.000900**. slot0 tick now = 10. Spot and TWAP agree within 0.4 bp.
-- **Peg deviation** = max(|spot-1|, |twap-1|) = **0.0935 %** -> ok (threshold 0.5 %).
-- **Synthetic 1 % case** (`spotOut = 990 USDC-units`, twapTick 0): deviation 1.00 % -> `ok: false` (trips).
-- **Stress, WETH/USDC 0.05 %:** spot tick 202511 vs 30-min mean tick 202500 -> ETH/USD **-0.11 %** (spot below TWAP; sign flipped because the pool quotes WETH per USDC). The full-discovery run read -0.31 % on the 0.3 % pool a few seconds earlier, so treat it as a noisy few-tenths-of-a-percent input.
-- **Stress, WBTC/WETH 0.05 %:** spot tick 265289 vs mean 265344 -> BTC priced in ETH **-0.55 %** (-0.59 % on a later read). Price ~33.2 WETH per WBTC.
+- **Peg deviation** = max(|spot-1|, |twap-1|) = **0.0935%** -> ok (threshold 0.5%).
+- **Synthetic 1% case** (`spotOut = 990 USDC-units`, twapTick 0): deviation 1.00% -> `ok: false` (trips).
+- **Stress, WETH/USDC 0.05%:** spot tick 202511 vs 30-min mean tick 202500 -> ETH/USD **-0.11%** (spot below TWAP; sign flipped because the pool quotes WETH per USDC). The full-discovery run read -0.31% on the 0.3% pool a few seconds earlier, so treat it as a noisy few-tenths-of-a-percent input.
+- **Stress, WBTC/WETH 0.05%:** spot tick 265289 vs mean 265344 -> BTC priced in ETH **-0.55%** (-0.59% on a later read). Price ~33.2 WETH per WBTC.
 
 Formula: `price(token1 per token0, human units) = 1.0001^tick * 10^(dec0 - dec1)`; if USDC were token1, invert. Percent change = `(1.0001^(spotTick - meanTick) - 1) * 100`.
 
@@ -52,14 +52,14 @@ Backup choice: `https://eth.drpc.org` or `https://rpc.mevblocker.io`; all five w
 
 ## Gotchas
 
-1. `liquidity()` is not comparable across fee tiers for choosing the deepest pool when tick spacing differs (it picked the 0.3 % WETH/USDC pool); I used the 0.05 % pool as specified, and token balances for the USDC/USDT choice.
+1. `liquidity()` is not comparable across fee tiers for choosing the deepest pool when tick spacing differs (it picked the 0.3% WETH/USDC pool); I used the 0.05% pool as specified, and token balances for the USDC/USDT choice.
 2. Tick mean must round toward negative infinity for negative deltas (done in `batch.mjs`).
 3. BigInt values must be converted before `JSON.stringify`.
-4. USDC trades at a small premium to USDT in the 0.01 % pool (~+0.09 %), a normal state that is far from the 0.5 % threshold.
+4. USDC trades at a small premium to USDT in the 0.01% pool (~+0.09%), a normal state that is far from the 0.5% threshold.
 
 ## What production code must do
 
-- Run the read inside every signer independently; use `pegCheck` (pure, unit-tested; synthetic 1 % case is the e2e test input), and treat any RPC error, empty result or failed quorum of RPCs as "unreadable -> no".
+- Run the read inside every signer independently; use `pegCheck` (pure, unit-tested; synthetic 1% case is the e2e test input), and treat any RPC error, empty result or failed quorum of RPCs as "unreadable -> no".
 - Use two RPCs (publicnode primary, drpc or mevblocker backup) with a ~3 s timeout; fall back on error, and optionally require both to agree when time allows.
-- Keep fee tier, pool addresses and the 0.5 % threshold in config; log the inputs (spot, TWAP, ticks, block number) next to the verdict.
+- Keep fee tier, pool addresses and the 0.5% threshold in config; log the inputs (spot, TWAP, ticks, block number) next to the verdict.
 - Show the peg value and its inputs in the UI from the same read.

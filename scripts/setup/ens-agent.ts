@@ -2,12 +2,14 @@
 //
 //   node scripts/setup/ens-agent.ts keygen                 create agent-{a,b,c}-sepolia.key if missing, print the addresses
 //   node scripts/setup/ens-agent.ts text <name> <key>      read an ENS text record through the Universal Resolver
+//   node scripts/setup/ens-agent.ts addr <name>            read the name's ETH address, addr(60), through the Universal Resolver
 //   node scripts/setup/ens-agent.ts write-verdict <label> <value>   the agent writes `last-verdict` with its own key
 //
 // Keys live in ~/.config/three-keys/keys/agent-{a,b,c}-sepolia.key (mode 600), outside the repo.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { keyFileIsSafe } from "../../packages/infrastructure/src/store/keyFile.ts";
 import { loadDeploy, sleep, viem, viemAccounts, viemChains, viemEns } from "./lib.ts";
 
 const { createPublicClient, createWalletClient, http, parseAbi } = viem;
@@ -22,14 +24,16 @@ const abi = parseAbi(["function setText(bytes name, string key, string value)"])
 
 const keyFile = (label: string): string => join(KEY_DIR, `agent-${SLOTS[label]}-sepolia.key`);
 
-function loadKey(label: string): `0x${string}` {
+async function loadKey(label: string): Promise<`0x${string}`> {
   if (SLOTS[label] === undefined) throw new Error(`unknown agent label ${label}`);
+  // Same rule as the agent's own start: a regular file of this user, no group or other bits.
+  if (!(await keyFileIsSafe(keyFile(label)))) throw new Error(`key file for ${label} must be a regular file owned by this user with mode 600`);
   const text = readFileSync(keyFile(label), "utf8").trim().replace(/^0x/i, "");
   if (!/^[0-9a-fA-F]{64}$/.test(text)) throw new Error(`key file for ${label} is malformed`);
   return `0x${text}`;
 }
 
-function keygen(): void {
+async function keygen(): Promise<void> {
   if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
   const addresses: Record<string, string> = {};
   for (const label of Object.keys(SLOTS)) {
@@ -38,7 +42,7 @@ function keygen(): void {
       writeFileSync(file, `${generatePrivateKey()}\n`, { mode: 0o600, flag: "wx" });
       chmodSync(file, 0o600);
     }
-    addresses[label] = privateKeyToAccount(loadKey(label)).address;
+    addresses[label] = privateKeyToAccount(await loadKey(label)).address;
   }
   console.log(JSON.stringify(addresses));
 }
@@ -50,12 +54,17 @@ async function text(name: string, key: string): Promise<void> {
   process.stdout.write(value ?? "");
 }
 
+async function addr(name: string): Promise<void> {
+  const value = await publicClient().getEnsAddress({ name: normalize(name), coinType: 60n });
+  process.stdout.write(value ?? "");
+}
+
 async function writeVerdict(label: string, value: string): Promise<void> {
   const deploy = loadDeploy();
   const resolver = deploy?.ens?.agents?.[label]?.resolver as `0x${string}` | undefined;
   const parent: string = deploy?.ens?.parentName ?? "threekeys.eth";
   if (resolver === undefined) throw new Error(`no resolver recorded for ${label}`);
-  const account = privateKeyToAccount(loadKey(label));
+  const account = privateKeyToAccount(await loadKey(label));
   const wallet = createWalletClient({ account, chain: viemChains.sepolia, transport: http(RPC) });
   const client = publicClient();
   const name = bytesToHex(packetToBytes(`${label}.${parent}`));
@@ -75,10 +84,11 @@ async function writeVerdict(label: string, value: string): Promise<void> {
 }
 
 const [command, ...args] = process.argv.slice(2);
-if (command === "keygen") keygen();
+if (command === "keygen") await keygen();
 else if (command === "text" && args.length === 2) await text(args[0]!, args[1]!);
+else if (command === "addr" && args.length === 1) await addr(args[0]!);
 else if (command === "write-verdict" && args.length === 2) await writeVerdict(args[0]!, args[1]!);
 else {
-  console.error("usage: ens-agent.ts keygen | text <name> <key> | write-verdict <label> <value>");
+  console.error("usage: ens-agent.ts keygen | text <name> <key> | addr <name> | write-verdict <label> <value>");
   process.exitCode = 2;
 }

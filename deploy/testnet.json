@@ -141,12 +141,24 @@
       {
         "step": "records gemini.threekeys.eth: agent-context",
         "hash": "0xc0caae6f2d99883d4a80be5715833a8bfe146a99b5718d066a56237234136438"
+      },
+      {
+        "step": "records claude.threekeys.eth: alias description avatar addr(60)",
+        "hash": "0x6b0fa39ac85521ba8bcfddf74d18db9de38e8d653ba0afbe1ec51cce2f0e1d84"
+      },
+      {
+        "step": "records gpt.threekeys.eth: alias description avatar addr(60)",
+        "hash": "0xe1cd3f555e5b02b2afb51c01b92d25c63d886918df9c6ea2043201b9276717dc"
+      },
+      {
+        "step": "records gemini.threekeys.eth: alias description avatar addr(60)",
+        "hash": "0xfff2d7da87ceb882df1217470d5d42345f5871d370bf647e3ec775078addf0eb"
       }
     ],
     "parentExpiry": 1801504044,
     "checks": {
-      "negativeTotal": 37,
-      "negativeReverted": 37,
+      "negativeTotal": 49,
+      "negativeReverted": 49,
       "positiveWrites": 3,
       "startupGate": "ok"
     }

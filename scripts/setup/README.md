@@ -39,7 +39,7 @@ Needs Node >= 24, Foundry (`cast`), `jq`, `python3`. The owner key is the Foundr
 | ENS | 0.005 Sepolia ETH to each agent address if it holds less than 0.002 | chain |
 | ENS | owner records, one `multicall` per name: parent `committee`, `hedera-treasury`, `hcs-*`; per agent `hedera-pubkey`, `hedera-account`, `vendor`, `model`, `agent-context` (text of `prompts/*.md`) | chain |
 | ENS | `last-verdict` role for each agent on ITS OWN resolver only; the S4 spike key loses it | chain |
-| ENS | 37 negative simulations (`cast call --from <agent>`), 3 real `last-verdict` writes, 3 x `startup()` | `ens.checks`, `ens.agents.<name>.verdictTx`, `ens.txs` |
+| ENS | 49 negative simulations (`cast call --from <agent>`), 3 real `last-verdict` writes, 3 x `startup()` | `ens.checks`, `ens.agents.<name>.verdictTx`, `ens.txs` |
 
 `agent-endpoint[web]` is left alone until the site exists.
 

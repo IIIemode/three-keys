@@ -6,7 +6,7 @@ Feedback from building the USDC peg guard of Three Keys during ETHGlobal Agentic
 
 - **Keyless on-chain reads.** A peg check needs only a quote and a TWAP. QuoterV2 and the pool oracle answer a plain `eth_call` on any public RPC, so three independent agents can each read the same pools with no shared key and no shared server. All six reads fit in one multicall.
 - **The v2 router interface travels.** Our swap runs on Hedera, where Uniswap is not deployed. SaucerSwap V1 exposes the Uniswap V2 router interface, so `swapExactETHForTokens` and `getAmountsOut` worked with the standard ABI and our decoder checks the standard selector.
-- **Two views of one price.** The guard compares both the QuoterV2 spot quote and the 30-minute TWAP with 1.0 and rejects if either is more than 0.5 % off, so pushing the spot price back to 1.0 for one block cannot make a depegged USDC pass.
+- **Two views of one price.** The guard compares both the QuoterV2 spot quote and the 30-minute TWAP with 1.0 and rejects if either is more than 0.5% off, so pushing the spot price back to 1.0 for one block cannot make a depegged USDC pass.
 
 ## What slowed us down
 

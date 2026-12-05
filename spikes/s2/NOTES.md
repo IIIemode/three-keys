@@ -23,7 +23,7 @@ Run from `spikes/`: `node --env-file=<operator env file> s2/run.mjs 2` (amount i
 |---|---|
 | payable amount | 200,000,000 tinybar (2 HBAR) |
 | quote `getAmountsOut` | 5,036,768 USDC units (5.036768 USDC, 6 decimals) |
-| `amountOutMin` (2 % slippage) | 4,936,032 |
+| `amountOutMin` (2% slippage) | 4,936,032 |
 | deadline | 1796320767 (unix **seconds**, now + 600) |
 | gas: mirror estimate / limit / used | 158,524 / 400,000 / 143,721 |
 | treasury USDC delta | **+5,036,768** (exactly the quote) |
