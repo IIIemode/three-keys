@@ -1,7 +1,7 @@
 // Shared helpers for spikes S1/S2. Throwaway code, never imported by packages.
 // Secrets: the operator key comes from process.env (loaded with --env-file),
 // agent keys from files outside the repo. Nothing here prints a private key.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, chmodSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,9 @@ export async function agentKeys() {
   // Spikes sign with real agent keys and bypass the production policy by design: never load them unarmed.
   if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spikes sign with agent keys and bypass policy: set SPIKE_ARM_SIGNING=1 to run");
   if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  // The key directory itself must be a real directory of this user that no one else can enter, not a link or a shared folder.
+  const dir = lstatSync(KEY_DIR);
+  if (!dir.isDirectory() || dir.uid !== process.geteuid?.() || (dir.mode & 0o077) !== 0) throw new Error("key directory must be a directory owned by this user with mode 700");
   const out = {};
   for (const name of ["a", "b", "c"]) {
     const file = join(KEY_DIR, `agent-${name}.key`);
@@ -57,6 +60,7 @@ export async function agentKeys() {
       // "wx" creates the file or fails: a link planted at this path (existsSync is false for a dangling one) is never followed.
       writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600, flag: "wx" });
       chmodSync(file, 0o600);
+      if (!(await keyFileIsSafe(file))) throw new Error(`agent-${name}.key ${UNSAFE}`);
     }
     out[name.toUpperCase()] = key;
   }
