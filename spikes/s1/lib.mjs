@@ -54,7 +54,8 @@ export async function agentKeys() {
       key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim().replace(/^0x/i, ""));
     } else {
       key = PrivateKey.generateECDSA();
-      writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600 });
+      // "wx" creates the file or fails: a link planted at this path (existsSync is false for a dangling one) is never followed.
+      writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600, flag: "wx" });
       chmodSync(file, 0o600);
     }
     out[name.toUpperCase()] = key;

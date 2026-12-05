@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,6 +185,15 @@ describe("spikes/s1/lib.mjs (armed spike)", () => {
     const result = await load(home, env, "const lib = await import('./spikes/s1/lib.mjs'); await lib.agentKeys()");
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain("agent-b.key must be a regular file owned by this user with mode 600");
+  });
+
+  it("never writes a new agent key through a link planted at its path", async () => {
+    const { home, env } = spikeHome();
+    const keys = join(home, ".config", "three-keys", "keys"); const target = join(home, "elsewhere.key");
+    rmSync(join(keys, "agent-c.key")); symlinkSync(target, join(keys, "agent-c.key")); // dangling: existsSync reports no file
+    const result = await load(home, env, "const lib = await import('./spikes/s1/lib.mjs'); await lib.agentKeys()");
+    expect(result.code).not.toBe(0);
+    expect(existsSync(target)).toBe(false);
   });
 
   it("loads all three agent keys when every file is safe", async () => {
