@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { buildPitch as buildDomainPitch, canonicalVerdictPayload, parseVerdictEnvelope } from "@three-keys/domain";
-import { createTestnetProposerClient, HederaVerdictVerifier, MirrorClient } from "@three-keys/infrastructure";
+import { createTestnetProposerClient, HederaVerdictVerifier, keyFileIsSafe, MirrorClient } from "@three-keys/infrastructure";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(join(root, "packages/infrastructure/package.json"));
@@ -22,6 +22,7 @@ export function buildPitch(_name: string, target: "USDC" | "SAUCE", hbar: string
   return buildDomainPitch(target, hbar, thesis, `pitch-${crypto.randomUUID().replace(/-/g, "")}`);
 }
 async function loadVisitor(name: string): Promise<{ accountId: string; key: import("@hiero-ledger/sdk").PrivateKey }> {
+  if (!(await keyFileIsSafe(visitorPath(name)))) throw new Error("visitor key file must be a regular file owned by this user with mode 600");
   const [accountId, text] = (await readFile(visitorPath(name), "utf8")).trim().split("\n");
   if (accountId === undefined || text === undefined || !/^0\.0\.\d+$/.test(accountId)) throw new Error("visitor key file is malformed");
   return { accountId, key: sdk.PrivateKey.fromStringECDSA(text) };

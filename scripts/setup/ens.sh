@@ -8,6 +8,12 @@
 # Needs: foundry (cast), jq, python3, node >= 24.
 set -euo pipefail
 
+# The keystore password file must be a regular file of this user, unreadable to others, before anything else runs.
+PASS_FILE="$HOME/.config/ethglobal/keystore.pass"
+if [ ! -f "$PASS_FILE" ] || [ -L "$PASS_FILE" ] || [ "$(stat -f '%u' "$PASS_FILE")" != "$(id -u)" ] || [ "$(( 0$(stat -f '%Lp' "$PASS_FILE") & 077 ))" -ne 0 ]; then
+  echo "STOP: $PASS_FILE must be a regular file owned by this user with mode 600" >&2; exit 1
+fi
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 DEPLOY="$ROOT/deploy/testnet.json"
@@ -52,7 +58,7 @@ agent_prompt() { case "$1" in claude) echo claude-risk-officer;; gpt) echo gpt-g
 read_text() { node "$HERE/ens-agent.ts" text "$1" "$2"; }
 read_addr() { node "$HERE/ens-agent.ts" addr "$1"; }
 # ENS profile of an agent (ENSIP-18 alias and description, ENSIP-12 avatar as a data: URI of a committed SVG).
-agent_role() { case "$1" in claude) echo "risk officer";; gpt) echo "growth investor";; gemini) echo "contrarian quant";; esac; }
+agent_role() { node "$HERE/ens-agent.ts" role "$ROOT/prompts/$(agent_prompt "$1").md"; }
 agent_alias() { case "$1" in claude) echo "Claude";; gpt) echo "GPT";; gemini) echo "Gemini";; esac; }
 agent_description() {
   echo "$(agent_alias "$1"), the $(agent_role "$1"), holds one of the three keys of the Three Keys treasury on Hedera testnet. It signs a pitched HBAR swap only after the code checks pass and the pitch convinces it; two of three signatures execute the swap."
@@ -65,7 +71,7 @@ sendo() {
   local step=$1; shift
   local out attempt=1
   while :; do
-    if out=$(cast send --account ethglobal-test --password-file "$HOME/.config/ethglobal/keystore.pass" --json "$@" 2>&1); then break; fi
+    if out=$(cast send --account ethglobal-test --password-file "$PASS_FILE" --json "$@" 2>&1); then break; fi
     if [ "$attempt" -lt 6 ] && grep -qiE 'nonce too low|already known|replacement transaction underpriced' <<<"$out"; then
       attempt=$((attempt + 1)); echo "  (rpc lag, retry $attempt)"; sleep 8; continue
     fi
