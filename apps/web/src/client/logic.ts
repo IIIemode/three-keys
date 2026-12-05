@@ -166,6 +166,12 @@ export function thesisExample(kind: ThesisKind, amount: string, token: "USDC" | 
   }[kind];
   return Array.from(text).slice(0, 500).join("");
 }
+export type AppliedExample = { kind: ThesisKind; text: string };
+/** After the amount or token changes: an example still in the thesis field exactly as inserted is rewritten for the new values; edited or own text is left alone (null). */
+export function exampleForForm(thesis: string, applied: AppliedExample | null, amount: string, token: "USDC" | "SAUCE"): AppliedExample | null {
+  if (applied === null || thesis !== applied.text) return null;
+  return { kind: applied.kind, text: thesisExample(applied.kind, amount, token) };
+}
 
 export type PayerAllowance = { used: number; left: number; nextAtMs: number | null };
 /** Proposals of one payer in the last 24 h, counted the proposer's way (`createdAt >= now - 24 h`); `nextAtMs` is when the oldest needed one leaves the window, once none is left. */

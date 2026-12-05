@@ -1,6 +1,6 @@
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import { buildPitch } from "@three-keys/domain";
-import { isFinal, newPoll, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, roomGate, thesisExample, type FeedFilter, type PollState, type SubmittedPitch } from "./client/logic.js";
+import { isFinal, newPoll, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, roomGate, thesisExample, exampleForForm, type AppliedExample, type FeedFilter, type PollState, type SubmittedPitch } from "./client/logic.js";
 import { buildShell, renderAccount, renderCommittee, renderCounters, renderFeed, renderLimits, renderMarket, renderPitch, renderPitchesLeft, renderStale, tickCountdowns, tickRelative } from "./client/render.js";
 import { api, createAccount, loadVisitor, signAndRelay, type Visitor } from "./client/visitor.js";
 import { keepGlued } from "./client/typography.js";
@@ -82,7 +82,18 @@ async function refreshPitch(): Promise<void> {
 
 const syncCount = (): void => { shell.count.textContent = `${Array.from(shell.thesis.value).length}/500`; };
 shell.thesis.addEventListener("input", syncCount);
-for (const { kind, button } of shell.examples) button.addEventListener("click", () => { shell.thesis.value = thesisExample(kind, shell.amount.value, shell.target.value as "USDC" | "SAUCE"); syncCount(); shell.thesis.focus(); });
+let appliedExample: AppliedExample | null = null;
+for (const { kind, button } of shell.examples) button.addEventListener("click", () => {
+  appliedExample = { kind, text: thesisExample(kind, shell.amount.value, shell.target.value as "USDC" | "SAUCE") };
+  shell.thesis.value = appliedExample.text; syncCount(); shell.thesis.focus();
+});
+const followForm = (): void => {
+  const next = exampleForForm(shell.thesis.value, appliedExample, shell.amount.value, shell.target.value as "USDC" | "SAUCE");
+  if (next === null) return;
+  appliedExample = next; shell.thesis.value = next.text; syncCount();
+};
+shell.target.addEventListener("change", followForm);
+shell.amount.addEventListener("input", followForm);
 shell.getAccount.addEventListener("click", async () => {
   shell.getAccount.disabled = true; shell.pow.hidden = false; shell.pow.value = 0; say("Creating a key in this browser and solving a small proof of work…");
   try {
