@@ -10,7 +10,7 @@ import {
 } from "./lib.mjs";
 
 const { client: c, op } = client();
-const keys = agentKeys();
+const keys = await agentKeys();
 const state = loadState();
 const T = state.treasury;
 const log = { treasury: T };
