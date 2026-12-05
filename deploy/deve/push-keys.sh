@@ -4,8 +4,10 @@ set -euo pipefail
 key_root="${HOME}/.config/three-keys/keys"
 # Every secret leaves this machine only from a regular file of this user, unreadable to others (same rule as the agent's start).
 safe() {
-  local f=$1
-  if [[ ! -f $f || -L $f || $(stat -f '%u' "$f") != "$(id -u)" || $(( 0$(stat -f '%Lp' "$f") & 077 )) -ne 0 ]]; then
+  local f=$1 mode= uid=
+  # `ls -ln` reads the same on macOS and Linux: type and mode bits first, numeric owner third (a link shows as l).
+  [[ -f $f ]] && read -r mode _ uid _ < <(ls -ln "$f")
+  if [[ ${mode:0:1} != - || ${mode:4:6} != ------ || $uid != "$(id -u)" ]]; then
     echo "STOP: $f must be a regular file owned by this user with mode 600" >&2; exit 1
   fi
 }
