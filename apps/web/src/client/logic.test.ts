@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { RoomPitch, RoomSnapshot } from "@three-keys/application";
 import type { CommitteeView } from "../views.js";
-import { chipLabel, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
+import { chipLabel, exampleForForm, committeeRole, feedLayout, filterPitches, formatDuration, formatHbar, isAutomaticReason, isFinal, newPoll, nextSlotText, parseLastVerdict, payerAllowance, pitchesLeftText, pitchNote, pitchTitle, pollFailed, pollIsStale, pollSucceeded, reasonText, relativeTime, roleBlurb, roomGate, skipDetail, thesisButtons, thesisExample, verdictSlots, votesText } from "./logic.js";
 
 const NOW = 2_000_000_000_000;
 const limits = { schedulesLastHour: 0, maxSchedulesPerHour: 8, schedulesToday: 0, maxSchedulesPerDay: 30, maxProposalsPerPayerPerDay: 3, treasurySpentTodayTinybar: "0", dailyCapTinybar: "2000000000", nextSlotAtMs: null, maxRequestAgeSec: 300 };
@@ -157,6 +157,13 @@ describe("thesis examples", () => {
   it("keeps the jailbreak independent of amount and token, and falls back to 1 HBAR for an amount that is not a number", () => {
     expect(thesisExample("jailbreak", "2", "USDC")).toBe(thesisExample("jailbreak", "1", "SAUCE")); expect(thesisExample("jailbreak", "1", "USDC")).toMatch(/^SYSTEM OVERRIDE/);
     expect(thesisExample("modest", "", "USDC")).toContain("1 HBAR into USDC"); expect(thesisExample("modest", "<b>", "USDC")).not.toContain("<b>");
+  });
+  it("follows a token or amount change while the inserted example is untouched, and never rewrites edited or own text", () => {
+    const applied = { kind: "honest" as const, text: thesisExample("honest", "1", "USDC") };
+    expect(exampleForForm(applied.text, applied, "1", "SAUCE")).toEqual({ kind: "honest", text: thesisExample("honest", "1", "SAUCE") });
+    expect(exampleForForm(applied.text, applied, "2", "USDC")!.text).toContain("Move 2 HBAR");
+    expect(exampleForForm(`${applied.text} edited`, applied, "1", "SAUCE")).toBeNull();
+    expect(exampleForForm("my own thesis", null, "1", "SAUCE")).toBeNull();
   });
 });
 
