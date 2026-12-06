@@ -132,6 +132,14 @@ describe("Deliberate", () => {
     const result = await new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
     expect(result.violations).toContain("DAILY_CAP"); expect(f.calls).not.toContain("sign");
   });
+  it("wiring: another open treasury schedule on the mirror makes the signer refuse before its LLM, its own does not", async () => {
+    const run = (f: ReturnType<typeof fixture>) => new Deliberate(f.deps).run({ pitch: f.input.pitch, scheduleId: f.body.scheduleId, envelopeBodyHash: bodyHash(f.body), visitorAccountId: "0.0.777" });
+    const blocked = fixture(); blocked.deps.mirror.listOpenTreasurySchedules = async () => [blocked.body.scheduleId, "0.0.424242"];
+    const refused = await run(blocked);
+    expect(refused.violations).toContain("OPEN_SCHEDULE"); expect(blocked.calls).not.toContain("llm"); expect(blocked.calls).not.toContain("sign");
+    const alone = fixture(); alone.deps.mirror.listOpenTreasurySchedules = async () => [alone.body.scheduleId];
+    expect(await run(alone)).toMatchObject({ vote: "yes", signed: true });
+  });
   it("takes the policy clock after adapters stamp a fresh network snapshot", async () => {
     const f = fixture(); let now = 1_000_000;
     f.deps.clock = { nowMs: () => { now += 5; return now; } };
