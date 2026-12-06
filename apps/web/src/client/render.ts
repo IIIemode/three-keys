@@ -152,7 +152,7 @@ function verdictCard(slot: ReturnType<typeof verdictSlots>[number], topic: strin
   card.append(el("p", `vote-line ${slot.verdict.vote}`, slot.verdict.vote === "yes" ? "Yes" : "No"));
   const reasons = el("ul", "reasons"); for (const reason of slot.verdict.reasons.slice(0, 3)) reasons.append(el("li", undefined, reasonText(reason)));
   card.append(reasons);
-  if (topic !== undefined) { const refs = el("p", "refs muted"); refs.append(link("verdict on HashScan", links.topicMessage(topic, slot.verdict.sequence))); card.append(refs); }
+  if (topic !== undefined) { const refs = el("p", "refs muted"); refs.append(link("verdict on HashScan", links.transaction(slot.verdict.consensusTimestamp))); card.append(refs); }
   return card;
 }
 

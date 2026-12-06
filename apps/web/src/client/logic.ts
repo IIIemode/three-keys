@@ -7,7 +7,6 @@ const HASHSCAN = "https://hashscan.io/testnet";
 export const links = {
   account: (id: string): string => `${HASHSCAN}/account/${encodeURIComponent(id)}`,
   topic: (id: string): string => `${HASHSCAN}/topic/${encodeURIComponent(id)}`,
-  topicMessage: (topic: string, sequence: number): string => `${HASHSCAN}/topic/${encodeURIComponent(topic)}/message/${Number(sequence)}`,
   schedule: (id: string): string => `${HASHSCAN}/schedule/${encodeURIComponent(id)}`,
   transaction: (consensusTimestamp: string): string => `${HASHSCAN}/transaction/${encodeURIComponent(consensusTimestamp)}`,
   ens: (name: string): string => `https://sepolia.app.ens.domains/${encodeURIComponent(name)}`,
