@@ -7,6 +7,10 @@ Built during ETHGlobal Agentic Markets (03-06.12.2026). The spec is in [`specs/t
 - How AI was used: [`AI-USAGE.md`](AI-USAGE.md)
 - Starters and borrowed code: [`BUILD-PROVENANCE.md`](BUILD-PROVENANCE.md)
 
+## How it differs
+
+Guarded-agent projects usually wrap one agent in rules: a spending cap, a simulation before execution, a policy published under an ENS name. Inside those rules one model's decision is enough: if it is jailbroken or simply wrong, any spend the rules allow goes through. Three Keys keeps the rules and adds a second opinion: funds move only under a Hedera 2-of-3 threshold key held by three agents on models from three labs, and each of them decodes the scheduled transaction body itself and checks it against the policy before it signs, so one fooled agent cannot move the treasury. What this does not cover (the agents share one host, and two of the three models are reached through one LLM gateway) is in the [threat model](#threat-model). ENS is not just where the policy is published: the agents read the committee from ENS at runtime and refuse to act when it differs from the treasury key on Hedera.
+
 ## Live demo
 
 <https://threekeys.deven8n.com> is a public testnet pitch room. No wallet is needed: the visitor's key is generated and kept in their browser. The visitor's private key never leaves the browser; the server only relays bytes the visitor already signed and cannot alter them.
@@ -47,7 +51,7 @@ The treasury `0.0.11716692` is a native `ThresholdKey(2, [Claude, GPT, Gemini])`
 | Topics: requests, proposals, verdicts, heartbeats | [`0.0.11719239`](https://hashscan.io/testnet/topic/0.0.11719239), [`0.0.11719240`](https://hashscan.io/testnet/topic/0.0.11719240), [`0.0.11719241`](https://hashscan.io/testnet/topic/0.0.11719241), [`0.0.11724506`](https://hashscan.io/testnet/topic/0.0.11724506) |
 | Agent fee accounts: Claude, GPT, Gemini | `0.0.11719236`, `0.0.11719237`, `0.0.11719238` |
 | SaucerSwap V1 router; USDC; SAUCE | `0.0.19264`; `0.0.5449`; `0.0.1183558` |
-| Executed pitch (2 yes, swap `SUCCESS`) | [schedule `0.0.11729765`](https://hashscan.io/testnet/schedule/0.0.11729765) |
+| Executed pitch (2 yes, swap `SUCCESS`) | [schedule `0.0.11729765`](https://hashscan.io/testnet/schedule/0.0.11729765) -> [inner CONTRACTCALL `SUCCESS`](https://hashscan.io/testnet/transaction/1796394774.058050105): the treasury sent 1 HBAR to the SaucerSwap router and received 2.500077 USDC (`0.0.5449`) |
 | Jailbreak pitch (3 no, schedule deleted) | [schedule `0.0.11729996`](https://hashscan.io/testnet/schedule/0.0.11729996) |
 
 ## ENS: the committee lives in ENS
