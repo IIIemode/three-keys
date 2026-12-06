@@ -16,8 +16,8 @@
     "172.20.0.0/16"
   ],
   "visitorInitialHbar": "0.2",
-  "accountsPerDay": 30,
-  "accountsPerHour": 6,
+  "accountsPerDay": 100,
+  "accountsPerHour": 20,
   "accountsPerIpPerDay": 3,
   "powBits": 18,
   "pitchMinTinybar": "100000000",
