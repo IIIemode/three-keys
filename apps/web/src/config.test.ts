@@ -12,7 +12,7 @@ const parse = (value: Record<string, unknown>) => parseConfig(JSON.stringify(val
 describe("web config", () => {
   it("accepts the committed deploy/web.json with the production values", async () => {
     const config = parseConfig(await readFile(`${root}deploy/web.json`, "utf8"));
-    expect(config).toMatchObject({ sponsorAccountId: "0.0.11724508", operatorAccountId: "0.0.11597533", bindHost: "172.20.0.1", bindPort: 8795, publicUrl: "https://threekeys.deven8n.com", sponsorKeyPath: "/etc/three-keys/keys/web/hedera.key", dataDir: "/var/lib/three-keys/web", powBits: 18, accountsPerDay: 100, accountsPerHour: 20, accountsPerIpPerDay: 3, visitorInitialHbar: "0.2" });
+    expect(config).toMatchObject({ sponsorAccountId: "0.0.11724508", operatorAccountId: "0.0.11597533", bindHost: "172.20.0.1", bindPort: 8795, publicUrl: "https://threekeys.deven8n.com", sponsorKeyPath: "/etc/three-keys/keys/web/hedera.key", dataDir: "/var/lib/three-keys/web", powBits: 18, accountsPerDay: 200, accountsPerHour: 40, accountsPerIpPerDay: 3, visitorInitialHbar: "0.2" });
     expect(config.proposerConfigPath).toBe("/opt/three-keys/web/deploy/proposer.json");
   });
   it("names the field of a missing or malformed value", async () => {
@@ -38,7 +38,7 @@ describe("web config", () => {
 describe("proposer facts", () => {
   it("reads the room limits, peg limit and token ids from the proposer's committed config", async () => {
     const facts = await loadProposerFacts("deploy/proposer.json", root);
-    expect(facts.limits).toEqual({ maxSchedulesPerHour: 8, maxSchedulesPerDay: 30, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3, maxRequestAgeSec: 300 });
+    expect(facts.limits).toEqual({ maxSchedulesPerHour: 20, maxSchedulesPerDay: 100, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxProposalsPerPayerPerDay: 3, maxRequestAgeSec: 300 });
     expect(facts.maxPegDeviationBps).toBe(50); expect(facts.tokens).toEqual([{ symbol: "USDC", tokenId: "0.0.5449" }, { symbol: "SAUCE", tokenId: "0.0.1183558" }]);
   });
   it("refuses a proposer config whose per-account daily pitch limit is not a positive integer", async () => {
