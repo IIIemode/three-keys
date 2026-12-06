@@ -1,6 +1,5 @@
 import { Client, AccountId, PrivateKey, Hbar, TransferTransaction, TopicCreateTransaction, TopicMessageSubmitTransaction, TransactionId } from '@hiero-ledger/sdk';
-import { parsePrivateKey } from '../s1/lib.mjs';
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { parsePrivateKey, writeNewKeyFile } from '../s1/lib.mjs';
 const MIRROR='https://testnet.mirrornode.hedera.com/api/v1';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const mirror=async p=>{const r=await fetch(MIRROR+p);return {status:r.status,json:r.status===200?await r.json():null}};
@@ -9,8 +8,7 @@ const bal=async()=>(await (await fetch(`${MIRROR}/balances?account.id=${process.
 const out={}; const log=(...a)=>console.error('[s3]',...a); setTimeout(()=>{console.error('HARD TIMEOUT',JSON.stringify(out));process.exit(2)},100000);
 // 1 key (as a browser would)
 const visitorKey=PrivateKey.generateECDSA();
-const keyDir=path.join(os.homedir(),'.config/three-keys/keys'); fs.mkdirSync(keyDir,{recursive:true,mode:0o700});
-fs.writeFileSync(path.join(keyDir,'visitor-s3.key'),visitorKey.toStringRaw(),{mode:0o600});
+await writeNewKeyFile('visitor-s3.key',visitorKey.toStringRaw()); // refuses an existing key, a planted link or an unsafe key directory
 const evm=visitorKey.publicKey.toEvmAddress(); out.evmAlias='0x'+evm;
 const b0=await bal();
 // 2 alias transfer

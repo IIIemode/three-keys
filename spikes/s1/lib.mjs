@@ -40,14 +40,28 @@ export function client() {
   return { client: c, op };
 }
 
+/** The spike key directory, created with mode 700 if missing; refused when it is a link, someone else's, or open to others. */
+export function keyDir() {
+  if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
+  const dir = lstatSync(KEY_DIR);
+  if (!dir.isDirectory() || dir.uid !== process.geteuid?.() || (dir.mode & 0o077) !== 0) throw new Error("key directory must be a directory owned by this user with mode 700");
+  return KEY_DIR;
+}
+
+/** Creates a new key file in the key directory. "wx" creates the file or fails: a link planted at the path (existsSync is false for a dangling one) is never followed, and an existing key is never overwritten. */
+export async function writeNewKeyFile(fileName, text) {
+  const file = join(keyDir(), fileName);
+  writeFileSync(file, text, { mode: 0o600, flag: "wx" });
+  chmodSync(file, 0o600);
+  if (!(await keyFileIsSafe(file))) throw new Error(`${fileName} ${UNSAFE}`);
+  return file;
+}
+
 /** Load or generate agent keys A, B, C (ECDSA secp256k1). Prints nothing secret. */
 export async function agentKeys() {
   // Spikes sign with real agent keys and bypass the production policy by design: never load them unarmed.
   if (process.env.SPIKE_ARM_SIGNING !== "1") throw new Error("spikes sign with agent keys and bypass policy: set SPIKE_ARM_SIGNING=1 to run");
-  if (!existsSync(KEY_DIR)) mkdirSync(KEY_DIR, { recursive: true, mode: 0o700 });
-  // The key directory itself must be a real directory of this user that no one else can enter, not a link or a shared folder.
-  const dir = lstatSync(KEY_DIR);
-  if (!dir.isDirectory() || dir.uid !== process.geteuid?.() || (dir.mode & 0o077) !== 0) throw new Error("key directory must be a directory owned by this user with mode 700");
+  keyDir();
   const out = {};
   for (const name of ["a", "b", "c"]) {
     const file = join(KEY_DIR, `agent-${name}.key`);
@@ -57,10 +71,7 @@ export async function agentKeys() {
       key = PrivateKey.fromStringECDSA(readFileSync(file, "utf8").trim().replace(/^0x/i, ""));
     } else {
       key = PrivateKey.generateECDSA();
-      // "wx" creates the file or fails: a link planted at this path (existsSync is false for a dangling one) is never followed.
-      writeFileSync(file, key.toStringRaw() + "\n", { mode: 0o600, flag: "wx" });
-      chmodSync(file, 0o600);
-      if (!(await keyFileIsSafe(file))) throw new Error(`agent-${name}.key ${UNSAFE}`);
+      await writeNewKeyFile(`agent-${name}.key`, key.toStringRaw() + "\n");
     }
     out[name.toUpperCase()] = key;
   }
