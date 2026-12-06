@@ -2,7 +2,8 @@ import { canonicalJson, isTerminalState, likelySkipReason, parsePitch, parseVerd
 import type { CommitteeMember, MirrorPort, ScheduleOutcomePort, TopicMessage, VerdictVerifierPort } from "./ports.js";
 
 export type RoomPitchState = PitchRoomState;
-export type RoomVerdict = VerdictPayload & { sequence: number };
+/** `consensusTimestamp` locates the verdict on HashScan: its message page is the transaction page at that timestamp. */
+export type RoomVerdict = VerdictPayload & { sequence: number; consensusTimestamp: string };
 export type RoomPitch = {
   pitchId: string; requestSeq: number; payer: string; thesis: string; amountTinybar: string; target: "USDC" | "SAUCE"; requestedAtSec: number;
   proposed: boolean; state: RoomPitchState; verdicts: RoomVerdict[]; signatures: number;
@@ -160,7 +161,7 @@ export class RoomIndexer {
       if (member === undefined || !this.deps.verifier.verify(member.hederaPubkey, canonicalJson(parsed.payload), parsed.sig)) return;
       const items = this.verdicts.get(parsed.payload.scheduleId) ?? [];
       if (items.some((item) => item.agent === parsed.payload.agent && item.bodyHash === parsed.payload.bodyHash)) return;
-      items.push({ ...parsed.payload, sequence: message.sequenceNumber }); this.verdicts.set(parsed.payload.scheduleId, items);
+      items.push({ ...parsed.payload, sequence: message.sequenceNumber, consensusTimestamp: message.consensusTimestamp }); this.verdicts.set(parsed.payload.scheduleId, items);
       while (this.verdicts.size > KEEP_VERDICT_SCHEDULES) this.verdicts.delete(this.verdicts.keys().next().value!);
     });
   }

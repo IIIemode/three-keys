@@ -90,6 +90,10 @@ describe("RoomIndexer verdicts", () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "gpt", "yes", "0.0.900", "hash-1", "claude"), verdict(2, "claude", "yes"));
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.verdicts.map((item) => item.agent)).toEqual(["claude"]);
   });
+  it("keeps each verdict's consensus timestamp, which is how HashScan addresses that message", async () => {
+    const w = await proposedWorld(); w.log.v!.push(verdict(2, "claude", "yes"));
+    await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")!.verdicts.map((item) => item.consensusTimestamp)).toEqual([ts(20)]);
+  });
   it("ignores a verdict whose body hash is not the proposed schedule's", async () => {
     const w = await proposedWorld(); w.log.v!.push(verdict(1, "claude", "no", "0.0.900", "other-hash"), verdict(2, "gpt", "no", "0.0.900", "other-hash"));
     await w.indexer.tick(); expect(w.indexer.pitch("pitch-aaaaaaaa")).toMatchObject({ verdicts: [], state: "deliberating" });
