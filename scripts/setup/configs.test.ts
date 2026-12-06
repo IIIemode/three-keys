@@ -23,8 +23,8 @@ describe("deployment config generator", () => {
     }
     const proposer = parseProposer(await readFile(join(out, "proposer.json"), "utf8"));
     expect(proposerParametersValid(proposer)).toBe(true);
-    expect(proposer.visitorSponsorAccountIds).toEqual(["0.0.88"]); expect(proposer.maxSchedulesPerHour).toBe(8);
-    expect({ perPitchCapTinybar: proposer.policy.perPitchCapTinybar, dailyCapTinybar: proposer.dailyCapTinybar, minPitchTinybar: proposer.minPitchTinybar, maxSchedulesPerDay: proposer.maxSchedulesPerDay, scheduleLifetimeSec: proposer.scheduleLifetimeSec, gas: proposer.gas, innerMaxFeeTinybar: proposer.innerMaxFeeTinybar, proposerSlippageBps: proposer.proposerSlippageBps }).toEqual({ perPitchCapTinybar: 200_000_000n, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxSchedulesPerDay: 30, scheduleLifetimeSec: 540, gas: 300_000n, innerMaxFeeTinybar: 100_000_000n, proposerSlippageBps: 100 });
+    expect(proposer.visitorSponsorAccountIds).toEqual(["0.0.88"]); expect(proposer.maxSchedulesPerHour).toBe(20);
+    expect({ perPitchCapTinybar: proposer.policy.perPitchCapTinybar, dailyCapTinybar: proposer.dailyCapTinybar, minPitchTinybar: proposer.minPitchTinybar, maxSchedulesPerDay: proposer.maxSchedulesPerDay, scheduleLifetimeSec: proposer.scheduleLifetimeSec, gas: proposer.gas, innerMaxFeeTinybar: proposer.innerMaxFeeTinybar, proposerSlippageBps: proposer.proposerSlippageBps }).toEqual({ perPitchCapTinybar: 200_000_000n, dailyCapTinybar: 2_000_000_000n, minPitchTinybar: 100_000_000n, maxSchedulesPerDay: 100, scheduleLifetimeSec: 540, gas: 300_000n, innerMaxFeeTinybar: 100_000_000n, proposerSlippageBps: 100 });
     const key = (n: string) => `02${n.repeat(64)}`;
     const topics = parsedAgents[0]!.topics;
     const names: NameServicePort = { readCommittee: async () => ({ treasuryAccountId: parsedAgents[0]!.treasuryId, topics, members: parsedAgents.map((config, index) => ({ name: config.agent, label: config.agent, hederaPubkey: key(String(index + 1)), hederaAccount: "0.0.1", vendor: "x", model: config.llm.model, agentContext: "x" })) }) };

@@ -37,13 +37,13 @@
   "dataDir": "/var/lib/three-keys/proposer",
   "minPitchTinybar": "100000000",
   "dailyCapTinybar": "2000000000",
-  "maxSchedulesPerDay": 30,
+  "maxSchedulesPerDay": 100,
   "maxProposalsPerPayerPerDay": 3,
   "extraAllowedPayers": [],
   "visitorSponsorAccountIds": [
     "0.0.11724508"
   ],
-  "maxSchedulesPerHour": 8,
+  "maxSchedulesPerHour": 20,
   "llmDailyCapPerVisitor": 5,
   "llmDailyCapTotal": 300,
   "proposerSlippageBps": 100,
