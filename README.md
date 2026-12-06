@@ -9,7 +9,7 @@ Built during ETHGlobal Agentic Markets (03-06.12.2026). The spec is in [`specs/t
 
 ## How it differs
 
-Guarded-agent projects usually wrap one agent in rules: a spending cap, a simulation before execution, a policy published under an ENS name. If that one agent is jailbroken or its model fails, nothing else stands between it and the money. Three Keys has no single agent to break: funds move only under a Hedera 2-of-3 threshold key held by three agents on models from three labs, and each of them decodes the scheduled transaction body itself and checks it against the policy before it signs. ENS is not just where the policy is published: the agents read the committee from ENS at runtime and refuse to act when it differs from the treasury key on Hedera.
+Guarded-agent projects usually wrap one agent in rules: a spending cap, a simulation before execution, a policy published under an ENS name. Inside those rules one model's decision is enough: if it is jailbroken or simply wrong, any spend the rules allow goes through. Three Keys keeps the rules and adds a second opinion: funds move only under a Hedera 2-of-3 threshold key held by three agents on models from three labs, and each of them decodes the scheduled transaction body itself and checks it against the policy before it signs, so one fooled agent cannot move the treasury. What this does not cover (the agents share one host, and two of the three models are reached through one LLM gateway) is in the [threat model](#threat-model). ENS is not just where the policy is published: the agents read the committee from ENS at runtime and refuse to act when it differs from the treasury key on Hedera.
 
 ## Live demo
 
